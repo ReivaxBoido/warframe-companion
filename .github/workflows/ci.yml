@@ -34,8 +34,12 @@ jobs:
 
       - name: Governance - Vulnerable package scan
         run: |
-          $output = dotnet list WarframeCompanion.sln package --vulnerable --include-transitive 2>&1 | Out-String
+          $output = dotnet list package --vulnerable --include-transitive 2>&1 | Out-String
           Write-Host $output
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error 'Vulnerability scan command failed.'
+            exit 1
+          }
           if ($output -match 'has the following vulnerable packages') {
             Write-Error 'Vulnerable NuGet package(s) detected.'
             exit 1
