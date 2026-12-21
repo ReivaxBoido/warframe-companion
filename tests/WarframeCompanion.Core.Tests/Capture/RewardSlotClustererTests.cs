@@ -99,4 +99,46 @@ public sealed class RewardSlotClustererTests
         var slot = Assert.Single(slots);
         Assert.Equal("WISP PRIME CHASSIS", slot.RawOcrText);
     }
+
+    [Fact]
+    public void ClusterWords_WithWideAdjacentCardsSeparatedByFortyOnePixels_KeepsThemDistinct()
+    {
+        var words = new[]
+        {
+            new OcrWordBox("Wukong", 663, 21, 71, 22),
+            new OcrWordBox("Prime", 742, 22, 50, 17),
+            new OcrWordBox("Systems", 798, 22, 76, 21),
+            new OcrWordBox("Blueprint", 727, 43, 81, 22),
+            new OcrWordBox("Mirage", 915, 21, 60, 22),
+            new OcrWordBox("Prime", 981, 22, 51, 17),
+            new OcrWordBox("Chassis", 1038, 22, 69, 18),
+            new OcrWordBox("Blueprint", 972, 43, 79, 22)
+        };
+
+        var slots = RewardSlotClusterer.ClusterWords(words, bandWidth: 1298);
+
+        Assert.Equal(2, slots.Count);
+        Assert.Equal("Wukong Prime Systems Blueprint", slots[0].RawOcrText);
+        Assert.Equal("Mirage Prime Chassis Blueprint", slots[1].RawOcrText);
+    }
+
+    [Fact]
+    public void ClusterWords_DiscardsSquadNamesBelowVerticalDividerGap()
+    {
+        var words = new[]
+        {
+            new OcrWordBox("Wukong", 663, 21, 71, 22),
+            new OcrWordBox("Prime", 742, 22, 50, 17),
+            new OcrWordBox("Systems", 798, 22, 76, 21),
+            new OcrWordBox("Blueprint", 727, 43, 81, 22),
+            new OcrWordBox("Zyphron", 731, 110, 73, 22),
+            new OcrWordBox("NeuPhate", 723, 137, 86, 18)
+        };
+
+        var slots = RewardSlotClusterer.ClusterWords(words, bandWidth: 1298);
+
+        var slot = Assert.Single(slots);
+        Assert.Equal("Wukong Prime Systems Blueprint", slot.RawOcrText);
+        Assert.Equal(new ScreenRect(663, 21, 211, 44), slot.RelativeBounds);
+    }
 }

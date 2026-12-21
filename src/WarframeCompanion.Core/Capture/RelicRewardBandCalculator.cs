@@ -5,8 +5,8 @@ public static class RelicRewardBandCalculator
     private const double TargetAspectRatio = 16.0 / 9.0;
     private const double BandLeftFraction = 0.16;
     private const double BandWidthFraction = 0.68;
-    private const double BandTopFraction = 0.36;
-    private const double BandHeightFraction = 0.22;
+    private const double BandTopFraction = 0.34;
+    private const double BandHeightFraction = 0.16;
 
     public static ScreenRect CalculateBand(ScreenRect monitorBounds)
     {

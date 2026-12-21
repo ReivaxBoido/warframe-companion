@@ -4,9 +4,10 @@ public static class RewardSlotClusterer
 {
     public const int DefaultMaxSlots = 4;
 
-    private const double MinimumGapPixels = 12.0;
-    private const double BandWidthGapFraction = 0.035;
+    private const double MinimumGapPixels = 10.0;
+    private const double BandWidthGapFraction = 0.020;
     private const double LineCenterToleranceFactor = 0.6;
+    private const double VerticalBlockGapFactor = 1.0;
 
     public static IReadOnlyList<DetectedRewardSlot> ClusterWords(
         IReadOnlyList<OcrWordBox> words,
@@ -85,11 +86,12 @@ public static class RewardSlotClusterer
 
     private static DetectedRewardSlot BuildSlot(int slotIndex, IReadOnlyList<OcrWordBox> cluster)
     {
-        var orderedText = ReconstructReadingOrder(cluster);
-        var minLeft = cluster.Min(word => word.Left);
-        var minTop = cluster.Min(word => word.Top);
-        var maxRight = cluster.Max(word => word.Left + word.Width);
-        var maxBottom = cluster.Max(word => word.Top + word.Height);
+        var titleWords = ExtractTopContiguousBlockWords(cluster);
+        var orderedText = string.Join(' ', titleWords.Select(word => word.Text.Trim()));
+        var minLeft = titleWords.Min(word => word.Left);
+        var minTop = titleWords.Min(word => word.Top);
+        var maxRight = titleWords.Max(word => word.Left + word.Width);
+        var maxBottom = titleWords.Max(word => word.Top + word.Height);
 
         var rect = new ScreenRect(
             (int)Math.Floor(minLeft),
@@ -100,12 +102,12 @@ public static class RewardSlotClusterer
         return new DetectedRewardSlot(slotIndex, orderedText, rect);
     }
 
-    private static string ReconstructReadingOrder(IReadOnlyList<OcrWordBox> cluster)
+    private static List<OcrWordBox> ExtractTopContiguousBlockWords(IReadOnlyList<OcrWordBox> cluster)
     {
         var averageHeight = cluster.Average(word => word.Height);
         var lineTolerance = averageHeight * LineCenterToleranceFactor;
 
-        var lines = new List<(double CenterY, List<OcrWordBox> Words)>();
+        var lines = new List<VisualLine>();
         foreach (var word in cluster.OrderBy(GetVerticalCenter))
         {
             var centerY = GetVerticalCenter(word);
@@ -124,21 +126,45 @@ public static class RewardSlotClusterer
             {
                 var line = lines[matchedLineIndex];
                 line.Words.Add(word);
-                lines[matchedLineIndex] = (line.Words.Average(GetVerticalCenter), line.Words);
+                lines[matchedLineIndex] = new VisualLine(
+                    line.Words.Average(GetVerticalCenter),
+                    Math.Min(line.MinTop, word.Top),
+                    Math.Max(line.MaxBottom, word.Top + word.Height),
+                    line.Words);
             }
             else
             {
-                lines.Add((centerY, [word]));
+                lines.Add(new VisualLine(centerY, word.Top, word.Top + word.Height, [word]));
             }
         }
 
-        var orderedWords = lines
-            .OrderBy(line => line.CenterY)
-            .SelectMany(line => line.Words.OrderBy(word => word.Left))
-            .Select(word => word.Text.Trim());
+        lines.Sort((left, right) => left.CenterY.CompareTo(right.CenterY));
 
-        return string.Join(' ', orderedWords);
+        var resultWords = new List<OcrWordBox>();
+        var maxVerticalGap = averageHeight * VerticalBlockGapFactor;
+        var previousBottom = lines[0].MaxBottom;
+        resultWords.AddRange(lines[0].Words.OrderBy(word => word.Left));
+
+        for (var index = 1; index < lines.Count; index++)
+        {
+            var line = lines[index];
+            if (line.MinTop - previousBottom > maxVerticalGap)
+            {
+                break;
+            }
+
+            resultWords.AddRange(line.Words.OrderBy(word => word.Left));
+            previousBottom = Math.Max(previousBottom, line.MaxBottom);
+        }
+
+        return resultWords;
     }
+
+    private sealed record VisualLine(
+        double CenterY,
+        double MinTop,
+        double MaxBottom,
+        List<OcrWordBox> Words);
 
     private static double GetVerticalCenter(OcrWordBox word) => word.Top + (word.Height / 2.0);
 

@@ -1,3 +1,4 @@
+using WarframeCompanion.Core.Capture;
 using WarframeCompanion.Core.Models;
 using WarframeCompanion.Core.Pricing;
 using WarframeCompanion.Core.Services;
@@ -248,6 +249,55 @@ public sealed class RelicPriceLookupServiceTests : IDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             _service.LookupSlotsAsync(["Wisp Prime Chassis Blueprint"], cancellationToken: cancellation.Token));
+    }
+
+    [Fact]
+    public async Task LookupBestRowAsync_SelectsRowWithMostMatchedRewardsWithoutExtraApiCalls()
+    {
+        var sevagoth = new MarketItem("sevagoth_prime_systems_blueprint", "Sevagoth Prime Systems Blueprint", ["prime"]);
+        var braton = new MarketItem("braton_prime_stock", "Braton Prime Stock", ["prime"]);
+        var rubico = new MarketItem("rubico_prime_stock", "Rubico Prime Stock", ["prime"]);
+        var alternox = new MarketItem("alternox_prime_barrel", "Alternox Prime Barrel", ["prime"]);
+
+        _provider.CatalogResponder = _ => Task.FromResult(
+            new MarketCatalogResult(true, [sevagoth, braton, rubico, alternox]));
+        _provider.PriceResponder = (itemKey, _, _) =>
+            Task.FromResult(new MarketPriceQuote(itemKey, PriceQuoteStatus.Available, 15, 5));
+
+        IReadOnlyList<IReadOnlyList<DetectedRewardSlot>> rows =
+        [
+            [new DetectedRewardSlot(0, "No rewards detected", new ScreenRect(744, 85, 144, 11))],
+            [
+                new DetectedRewardSlot(0, "Sevagoth Prime Systems Blueprint", new ScreenRect(231, 359, 241, 51)),
+                new DetectedRewardSlot(1, "Braton Prime Stock", new ScreenRect(554, 384, 199, 22)),
+                new DetectedRewardSlot(2, "Rubico Prime Stock", new ScreenRect(843, 384, 200, 22)),
+                new DetectedRewardSlot(3, "Alternox Prime Barrel", new ScreenRect(1124, 384, 220, 22))
+            ],
+            [new DetectedRewardSlot(0, "RUBICO PRIME STOCK", new ScreenRect(711, 445, 234, 22))]
+        ];
+
+        var result = await _service.LookupBestRowAsync(rows);
+
+        Assert.NotNull(result);
+        Assert.Equal(4, result.WinningSlots.Count);
+        Assert.Equal(4, result.Results.Count);
+        Assert.All(result.Results, slot => Assert.Equal("15p", slot.DisplayLabel));
+        Assert.Equal(4, _provider.PriceCallCount);
+    }
+
+    [Fact]
+    public async Task LookupBestRowAsync_WhenNoRowMatchesAnyReward_ReturnsNullWithoutPriceCalls()
+    {
+        IReadOnlyList<IReadOnlyList<DetectedRewardSlot>> rows =
+        [
+            [new DetectedRewardSlot(0, "No rewards detected", new ScreenRect(744, 85, 144, 11))],
+            [new DetectedRewardSlot(0, "Tradeable", new ScreenRect(753, 510, 120, 22))]
+        ];
+
+        var result = await _service.LookupBestRowAsync(rows);
+
+        Assert.Null(result);
+        Assert.Equal(0, _provider.PriceCallCount);
     }
 
     public void Dispose()

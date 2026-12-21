@@ -2,7 +2,9 @@ using System.Runtime.InteropServices;
 using WarframeCompanion.App.Capture;
 using WarframeCompanion.App.Hotkey;
 using WarframeCompanion.App.Ocr;
+using WarframeCompanion.Core.Capture;
 using WarframeCompanion.Core.Config;
+using WarframeCompanion.Core.Models;
 using WarframeCompanion.Core.Services;
 
 namespace WarframeCompanion.App.Ui;
@@ -91,6 +93,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             using var capture = _captureService.CaptureRewardBand();
+            var displayBand = capture.BandBounds;
             var slots = await _ocrAdapter.RecognizeRewardSlotsAsync(capture.Image, cts.Token);
             if (cts.IsCancellationRequested)
             {
@@ -98,20 +101,51 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             _hotkeyManager.SetDismissHotkeyEnabled(true);
-            if (slots.Count == 0)
+            IReadOnlyList<RelicSlotResult> results = [];
+
+            if (slots.Count > 0)
             {
-                _overlayForm.ShowNotice(capture.BandBounds, "No rewards detected", _config.OverlayTimeoutSeconds);
+                _overlayForm.ShowLoading(displayBand, slots, _config.OverlayTimeoutSeconds);
+                results = await LookupSlotListAsync(slots, cts.Token);
+            }
+
+            if (NeedsHighContrastRetry(slots, results) && !cts.IsCancellationRequested)
+            {
+                var retrySlots = await _ocrAdapter.RecognizeRewardSlotsHighContrastAsync(capture.Image, cts.Token);
+                if (retrySlots.Count > 0 && !cts.IsCancellationRequested)
+                {
+                    var retryResults = await LookupSlotListAsync(retrySlots, cts.Token);
+                    if (CountResolvedSlots(retryResults) > CountResolvedSlots(results))
+                    {
+                        slots = retrySlots;
+                        results = retryResults;
+                    }
+                }
+            }
+
+            if (CountResolvedSlots(results) == 0 && !cts.IsCancellationRequested)
+            {
+                var fullResult = await TryFullViewportFallbackAsync(cts.Token);
+                if (fullResult is not null)
+                {
+                    displayBand = fullResult.Value.Band;
+                    slots = fullResult.Value.Slots;
+                    results = fullResult.Value.Results;
+                }
+            }
+
+            if (cts.IsCancellationRequested)
+            {
                 return;
             }
 
-            _overlayForm.ShowLoading(capture.BandBounds, slots, _config.OverlayTimeoutSeconds);
-            var texts = slots.Select(slot => (string?)slot.RawOcrText).ToArray();
-            var results = await _lookupService.LookupSlotsAsync(texts, _config.Platform, cts.Token);
-
-            if (!cts.IsCancellationRequested)
+            if (slots.Count == 0)
             {
-                _overlayForm.UpdateResults(capture.BandBounds, slots, results, _config.OverlayTimeoutSeconds);
+                _overlayForm.ShowNotice(displayBand, "No rewards detected", _config.OverlayTimeoutSeconds);
+                return;
             }
+
+            _overlayForm.UpdateResults(displayBand, slots, results, _config.OverlayTimeoutSeconds);
         }
         catch (OperationCanceledException)
         {
@@ -129,6 +163,101 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
         }
     }
+
+    private async Task<(ScreenRect Band, IReadOnlyList<DetectedRewardSlot> Slots, IReadOnlyList<RelicSlotResult> Results)?>
+        TryFullViewportFallbackAsync(CancellationToken cancellationToken)
+    {
+        using var fullCapture = _captureService.CaptureFullTarget();
+        var candidateRows = await _ocrAdapter.RecognizeCandidateRowsAsync(fullCapture.Image, cancellationToken);
+        var rowLookup = await _lookupService.LookupBestRowAsync(candidateRows, _config.Platform, cancellationToken);
+
+        if (rowLookup is null || CountResolvedSlots(rowLookup.Results) == 0)
+        {
+            return null;
+        }
+
+        var rowBand = ComputeScreenRowBand(fullCapture.BandBounds, rowLookup.WinningSlots);
+        var rebasedSlots = RebaseSlots(fullCapture.BandBounds, rowBand, rowLookup.WinningSlots);
+        var results = rowLookup.Results;
+
+        if (NeedsHighContrastRetry(rebasedSlots, results) && !cancellationToken.IsCancellationRequested)
+        {
+            var cropRect = new Rectangle(
+                rowBand.X - fullCapture.BandBounds.X,
+                rowBand.Y - fullCapture.BandBounds.Y,
+                rowBand.Width,
+                rowBand.Height);
+
+            if (cropRect.Width > 0 && cropRect.Height > 0)
+            {
+                using var rowBitmap = fullCapture.Image.Clone(cropRect, fullCapture.Image.PixelFormat);
+                var retrySlots = await _ocrAdapter.RecognizeRewardSlotsHighContrastAsync(rowBitmap, cancellationToken);
+                if (retrySlots.Count > 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    var retryResults = await LookupSlotListAsync(retrySlots, cancellationToken);
+                    if (CountResolvedSlots(retryResults) > CountResolvedSlots(results))
+                    {
+                        rebasedSlots = retrySlots;
+                        results = retryResults;
+                    }
+                }
+            }
+        }
+
+        return (rowBand, rebasedSlots, results);
+    }
+
+    private static ScreenRect ComputeScreenRowBand(ScreenRect viewport, IReadOnlyList<DetectedRewardSlot> slots)
+    {
+        const int verticalPadding = 8;
+        var minTop = slots.Min(slot => slot.RelativeBounds.Y);
+        var maxBottom = slots.Max(slot => slot.RelativeBounds.Y + slot.RelativeBounds.Height);
+        var bandTop = Math.Max(0, minTop - verticalPadding);
+        var bandBottom = Math.Min(viewport.Height, maxBottom + verticalPadding);
+
+        return new ScreenRect(
+            viewport.X,
+            viewport.Y + bandTop,
+            viewport.Width,
+            Math.Max(1, bandBottom - bandTop));
+    }
+
+    private static IReadOnlyList<DetectedRewardSlot> RebaseSlots(
+        ScreenRect viewport,
+        ScreenRect rowBand,
+        IReadOnlyList<DetectedRewardSlot> slots)
+    {
+        var offsetX = rowBand.X - viewport.X;
+        var offsetY = rowBand.Y - viewport.Y;
+
+        return slots
+            .Select(slot => new DetectedRewardSlot(
+                slot.SlotIndex,
+                slot.RawOcrText,
+                new ScreenRect(
+                    slot.RelativeBounds.X - offsetX,
+                    slot.RelativeBounds.Y - offsetY,
+                    slot.RelativeBounds.Width,
+                    slot.RelativeBounds.Height)))
+            .ToArray();
+    }
+
+    private Task<IReadOnlyList<RelicSlotResult>> LookupSlotListAsync(
+        IReadOnlyList<DetectedRewardSlot> slots,
+        CancellationToken cancellationToken)
+    {
+        var texts = slots.Select(slot => (string?)slot.RawOcrText).ToArray();
+        return _lookupService.LookupSlotsAsync(texts, _config.Platform, cancellationToken);
+    }
+
+    private static bool NeedsHighContrastRetry(
+        IReadOnlyList<DetectedRewardSlot> slots,
+        IReadOnlyList<RelicSlotResult> results) =>
+        slots.Count == 0 || results.Any(result => result.Status == SlotDisplayStatus.Unmatched);
+
+    private static int CountResolvedSlots(IReadOnlyList<RelicSlotResult> results) =>
+        results.Count(result =>
+            result.Status is SlotDisplayStatus.Priced or SlotDisplayStatus.Untradeable or SlotDisplayStatus.NoSellers);
 
     private void HandleDismissRequested(object? sender, EventArgs e)
     {
