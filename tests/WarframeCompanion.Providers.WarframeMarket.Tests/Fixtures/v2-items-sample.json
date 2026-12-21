@@ -1,0 +1,62 @@
+{
+  "apiVersion": "0.25.0",
+  "data": [
+    {
+      "id": "64c2aa1466456704eba6ba2d",
+      "slug": "wisp_prime_chassis_blueprint",
+      "gameRef": "/Lotus/Types/Recipes/WarframeRecipes/WispPrimeChassisBlueprint",
+      "tags": [
+        "prime",
+        "warframe",
+        "component",
+        "blueprint"
+      ],
+      "i18n": {
+        "en": {
+          "name": "Wisp Prime Chassis Blueprint"
+        }
+      }
+    },
+    {
+      "id": "54a73e65e779893a797fff56",
+      "slug": "ash_prime_systems_blueprint",
+      "gameRef": "/Lotus/Types/Recipes/WarframeRecipes/AshPrimeSystemsBlueprint",
+      "tags": [
+        "prime",
+        "warframe",
+        "component",
+        "blueprint"
+      ],
+      "i18n": {
+        "en": {
+          "name": "Ash Prime Systems Blueprint"
+        }
+      }
+    },
+    {
+      "id": "000000000000000000000001",
+      "slug": "missing_english_name_item",
+      "tags": [
+        "mod"
+      ],
+      "i18n": {
+        "ru": {
+          "name": "Русское название"
+        }
+      }
+    },
+    {
+      "id": "000000000000000000000002",
+      "slug": "   ",
+      "tags": [
+        "prime"
+      ],
+      "i18n": {
+        "en": {
+          "name": "Blank Slug Item"
+        }
+      }
+    }
+  ],
+  "error": null
+}
