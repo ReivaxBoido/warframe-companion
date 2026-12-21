@@ -1,0 +1,99 @@
+using WarframeCompanion.Core.Models;
+using WarframeCompanion.Core.Pricing;
+using WarframeCompanion.Core.Tests.Fakes;
+
+namespace WarframeCompanion.Core.Tests.Pricing;
+
+public sealed class InMemoryPriceCacheTests
+{
+    private readonly FakeTimeProvider _timeProvider;
+    private readonly InMemoryPriceCache _cache;
+
+    public InMemoryPriceCacheTests()
+    {
+        _timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
+        _cache = new InMemoryPriceCache(TimeSpan.FromSeconds(90), _timeProvider);
+    }
+
+    [Fact]
+    public void TryGet_WhenEmpty_ReturnsFalse()
+    {
+        var hit = _cache.TryGet("wisp_prime_chassis_blueprint", "pc", out var quote);
+
+        Assert.False(hit);
+        Assert.Null(quote);
+    }
+
+    [Fact]
+    public void TryGet_WithinTtl_ReturnsCachedAvailableQuote()
+    {
+        var expected = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5);
+        _cache.Set("wisp_prime_chassis_blueprint", "pc", expected);
+        _timeProvider.Advance(TimeSpan.FromSeconds(89));
+
+        var hit = _cache.TryGet("WISP_PRIME_CHASSIS_BLUEPRINT", "PC", out var actual);
+
+        Assert.True(hit);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void TryGet_AfterTtlExpires_ReturnsFalseAndEvictsEntry()
+    {
+        var expected = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5);
+        _cache.Set("wisp_prime_chassis_blueprint", "pc", expected);
+        _timeProvider.Advance(TimeSpan.FromSeconds(91));
+
+        var hit = _cache.TryGet("wisp_prime_chassis_blueprint", "pc", out var actual);
+
+        Assert.False(hit);
+        Assert.Null(actual);
+    }
+
+    [Fact]
+    public void TryGet_IsolatesEntriesByPlatform()
+    {
+        var pcQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5);
+        var psQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 60, 4);
+        _cache.Set("wisp_prime_chassis_blueprint", "pc", pcQuote);
+        _cache.Set("wisp_prime_chassis_blueprint", "playstation", psQuote);
+
+        var pcHit = _cache.TryGet("wisp_prime_chassis_blueprint", "pc", out var actualPc);
+        var psHit = _cache.TryGet("wisp_prime_chassis_blueprint", "playstation", out var actualPs);
+        var xboxHit = _cache.TryGet("wisp_prime_chassis_blueprint", "xbox", out var actualXbox);
+
+        Assert.True(pcHit);
+        Assert.Equal(45, actualPc?.MedianPlatinum);
+        Assert.True(psHit);
+        Assert.Equal(60, actualPs?.MedianPlatinum);
+        Assert.False(xboxHit);
+        Assert.Null(actualXbox);
+    }
+
+    [Theory]
+    [InlineData(PriceQuoteStatus.NoInGameSellers, null)]
+    [InlineData(PriceQuoteStatus.NotFound, null)]
+    [InlineData(PriceQuoteStatus.Error, null)]
+    [InlineData(PriceQuoteStatus.Available, null)]
+    public void Set_IgnoresNonAvailableOrNullMedianQuotes(PriceQuoteStatus status, int? median)
+    {
+        var quote = new MarketPriceQuote("wisp_prime_chassis_blueprint", status, median, 0);
+
+        _cache.Set("wisp_prime_chassis_blueprint", "pc", quote);
+
+        Assert.False(_cache.TryGet("wisp_prime_chassis_blueprint", "pc", out _));
+    }
+
+    [Fact]
+    public void Clear_RemovesAllEntries()
+    {
+        _cache.Set(
+            "wisp_prime_chassis_blueprint",
+            "pc",
+            new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5));
+
+        _cache.Clear();
+
+        Assert.False(_cache.TryGet("wisp_prime_chassis_blueprint", "pc", out _));
+    }
+}
