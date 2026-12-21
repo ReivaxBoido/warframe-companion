@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace WarframeCompanion.Core.Matching;
@@ -18,7 +20,7 @@ public static partial class OcrTextNormalizer
             return string.Empty;
         }
 
-        var text = rawText.Replace('×', 'x').ToLowerInvariant();
+        var text = FoldDiacritics(rawText).Replace('×', 'x').ToLowerInvariant();
         text = QuantityPrefixRegex().Replace(text, string.Empty);
         text = AdjacentPipeRegex().Replace(text, "i");
         text = NonAlphanumericRegex().Replace(text, " ");
@@ -29,6 +31,22 @@ public static partial class OcrTextNormalizer
 
         var joined = string.Join(' ', tokens);
         return ApplyGlyphSubstitutions(joined);
+    }
+
+    private static string FoldDiacritics(string text)
+    {
+        var decomposed = text.Normalize(NormalizationForm.FormD);
+        var builder = new StringBuilder(decomposed.Length);
+
+        foreach (var ch in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
+                builder.Append(ch);
+            }
+        }
+
+        return builder.ToString().Normalize(NormalizationForm.FormC);
     }
 
     private static string ApplyGlyphSubstitutions(string text) =>

@@ -76,4 +76,14 @@ public sealed class OcrTextNormalizerTests
 
         Assert.Equal("wisp prime biueprint chassis", result);
     }
+
+    [Theory]
+    [InlineData("NÅgåntaka Prime Receiver", "nagantaka prime receiver")]
+    [InlineData("Miragå Prime", "miraga prime")]
+    public void Normalize_FoldsUnicodeDiacriticsFromOcrNoise(string input, string expected)
+    {
+        var result = OcrTextNormalizer.Normalize(input);
+
+        Assert.Equal(expected, result);
+    }
 }

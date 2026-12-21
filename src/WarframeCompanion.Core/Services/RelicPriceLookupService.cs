@@ -1,3 +1,4 @@
+using WarframeCompanion.Core.Capture;
 using WarframeCompanion.Core.Config;
 using WarframeCompanion.Core.Matching;
 using WarframeCompanion.Core.Models;
@@ -51,6 +52,80 @@ public sealed class RelicPriceLookupService : IDisposable
             .ConfigureAwait(false);
 
         return MapSlotResults(slotTexts, matches, quotes);
+    }
+
+    public async Task<CandidateRowLookupResult?> LookupBestRowAsync(
+        IReadOnlyList<IReadOnlyList<DetectedRewardSlot>> candidateRows,
+        string platform = AppConfig.DefaultPlatform,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var nonEmptyRows = candidateRows.Where(row => row.Count > 0).ToArray();
+        if (nonEmptyRows.Length == 0)
+        {
+            return null;
+        }
+
+        var (matcher, catalogError) = await EnsureMatcherAsync(cancellationToken).ConfigureAwait(false);
+        if (matcher is null)
+        {
+            var fallbackRow = nonEmptyRows[0];
+            var errorTexts = fallbackRow.Select(slot => (string?)slot.RawOcrText).ToArray();
+            return new CandidateRowLookupResult(
+                fallbackRow,
+                BuildCatalogErrorResults(errorTexts, catalogError ?? "Failed to load item catalog."));
+        }
+
+        var winningRow = SelectBestMatchingRow(nonEmptyRows, matcher);
+        if (winningRow is null)
+        {
+            return null;
+        }
+
+        var texts = winningRow.Select(slot => (string?)slot.RawOcrText).ToArray();
+        var results = await LookupSlotsAsync(texts, platform, cancellationToken).ConfigureAwait(false);
+        return new CandidateRowLookupResult(winningRow, results);
+    }
+
+    private static IReadOnlyList<DetectedRewardSlot>? SelectBestMatchingRow(
+        IReadOnlyList<IReadOnlyList<DetectedRewardSlot>> rows,
+        ItemCatalogMatcher matcher)
+    {
+        IReadOnlyList<DetectedRewardSlot>? bestRow = null;
+        var bestRecognizedCount = 0;
+        var bestAverageConfidence = -1.0;
+
+        foreach (var row in rows)
+        {
+            var recognizedCount = 0;
+            var confidenceSum = 0.0;
+
+            foreach (var slot in row)
+            {
+                var match = matcher.Match(slot.RawOcrText);
+                if (match.Status is MatchStatus.Matched or MatchStatus.Untradeable)
+                {
+                    recognizedCount++;
+                    confidenceSum += match.Confidence;
+                }
+            }
+
+            if (recognizedCount == 0)
+            {
+                continue;
+            }
+
+            var averageConfidence = confidenceSum / recognizedCount;
+            if (recognizedCount > bestRecognizedCount ||
+                (recognizedCount == bestRecognizedCount && averageConfidence > bestAverageConfidence))
+            {
+                bestRow = row;
+                bestRecognizedCount = recognizedCount;
+                bestAverageConfidence = averageConfidence;
+            }
+        }
+
+        return bestRow;
     }
 
     public async Task ClearAllCachesAsync(CancellationToken cancellationToken = default)
