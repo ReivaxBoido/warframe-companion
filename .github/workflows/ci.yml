@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-test-governance:
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore WarframeCompanion.sln
+
+      - name: Build (Release, warnings as errors)
+        run: dotnet build WarframeCompanion.sln --configuration Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run unit tests
+        run: dotnet test WarframeCompanion.sln --configuration Release --no-build --verbosity normal
+
+      - name: Governance - Vulnerable package scan
+        run: |
+          $output = dotnet list WarframeCompanion.sln package --vulnerable --include-transitive 2>&1 | Out-String
+          Write-Host $output
+          if ($output -match 'has the following vulnerable packages') {
+            Write-Error 'Vulnerable NuGet package(s) detected.'
+            exit 1
+          }
+
+      - name: Governance - Zero code comments
+        run: |
+          $csFiles = Get-ChildItem -Recurse -Include '*.cs' -Path src, tests | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }
+          $hits = $csFiles | Select-String -Pattern '(?<!:)//|/\*'
+          if ($hits) {
+            $hits | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line)" }
+            Write-Error 'Code comments are forbidden by the project constitution.'
+            exit 1
+          }
+          Write-Host "Checked $($csFiles.Count) C# file(s): 0 comments found."
+
+      - name: Governance - Core isolation
+        run: |
+          $coreRefs = Select-String -Path src/WarframeCompanion.Core/WarframeCompanion.Core.csproj -Pattern 'ProjectReference|PackageReference'
+          if ($coreRefs) {
+            $coreRefs | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line)" }
+            Write-Error 'WarframeCompanion.Core must have zero project or package references.'
+            exit 1
+          }
+          Write-Host 'WarframeCompanion.Core has zero outward references.'
+
+      - name: Governance - Secrets and banned API scan
+        run: |
+          $files = Get-ChildItem -Recurse -File -Path src, tests | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }
+          $secretHits = $files | Select-String -Pattern 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|BEGIN [A-Z ]*PRIVATE KEY'
+          if ($secretHits) {
+            $secretHits | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber)" }
+            Write-Error 'Potential secret detected.'
+            exit 1
+          }
+          $srcFiles = Get-ChildItem -Recurse -File -Path src | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }
+          $v1Hits = $srcFiles | Select-String -Pattern 'api\.warframe\.market/v1'
+          if ($v1Hits) {
+            $v1Hits | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line)" }
+            Write-Error 'Deprecated Warframe.market v1 endpoint detected.'
+            exit 1
+          }
+          Write-Host 'Secrets and banned API scans passed.'
