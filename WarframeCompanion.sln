@@ -15,6 +15,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WarframeCompanion.Core.Test
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WarframeCompanion.Providers.WarframeMarket.Tests", "tests\WarframeCompanion.Providers.WarframeMarket.Tests\WarframeCompanion.Providers.WarframeMarket.Tests.csproj", "{790F00AF-8D6A-4811-9A91-603F9EC0C492}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WarframeCompanion.App", "src\WarframeCompanion.App\WarframeCompanion.App.csproj", "{D6706ED0-2245-48B1-9A6F-0AB3CC3251B2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -40,11 +42,16 @@ Global
 		{790F00AF-8D6A-4811-9A91-603F9EC0C492}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{790F00AF-8D6A-4811-9A91-603F9EC0C492}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{790F00AF-8D6A-4811-9A91-603F9EC0C492}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D6706ED0-2245-48B1-9A6F-0AB3CC3251B2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D6706ED0-2245-48B1-9A6F-0AB3CC3251B2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D6706ED0-2245-48B1-9A6F-0AB3CC3251B2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D6706ED0-2245-48B1-9A6F-0AB3CC3251B2}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{0A1C70B8-3C0F-4458-B512-91F7A2B37595} = {B4BF4847-4C80-4756-BF7B-6F16E5292A38}
 		{5AAF7EEA-2B33-4EC7-8443-CF3839F3C8B6} = {B4BF4847-4C80-4756-BF7B-6F16E5292A38}
 		{9DC18142-F3CA-4E7C-B6A7-9655A8BD90F4} = {E8A4B49B-7469-449E-A49C-639EBC8FAD51}
 		{790F00AF-8D6A-4811-9A91-603F9EC0C492} = {E8A4B49B-7469-449E-A49C-639EBC8FAD51}
+		{D6706ED0-2245-48B1-9A6F-0AB3CC3251B2} = {B4BF4847-4C80-4756-BF7B-6F16E5292A38}
 	EndGlobalSection
 EndGlobal

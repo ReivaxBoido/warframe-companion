@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WarframeCompanion.Core\WarframeCompanion.Core.csproj" />
+    <ProjectReference Include="..\WarframeCompanion.Providers.WarframeMarket\WarframeCompanion.Providers.WarframeMarket.csproj" />
+  </ItemGroup>
+
+</Project>
