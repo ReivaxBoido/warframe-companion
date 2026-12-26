@@ -117,9 +117,9 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task GetItemPriceAsync_FetchesV2TopOrdersWithEscapedKeyAndFiltersToInGameSellers()
+    public async Task GetItemPriceAsync_FetchesV2OrdersWithEscapedKeyAndFiltersToInGameSellers()
     {
-        var ordersJson = await ReadFixtureAsync("v2-top-orders-sample.json");
+        var ordersJson = await ReadFixtureAsync("v2-item-orders-sample.json");
         var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(JsonResponse(ordersJson)));
         using var httpClient = new HttpClient(handler);
         using var provider = CreateProvider(httpClient);
@@ -128,14 +128,15 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
 
         Assert.Equal("wisp_prime_chassis_blueprint", quote.ItemKey);
         Assert.Equal(PriceQuoteStatus.Available, quote.Status);
-        Assert.Equal(19, quote.MedianPlatinum);
-        Assert.Equal(4, quote.SampleCount);
+        Assert.Equal(29, quote.LowestPlatinum);
+        Assert.Equal(34, quote.LowerQuartilePlatinum);
+        Assert.Equal(5, quote.SampleCount);
         Assert.Null(quote.ErrorMessage);
 
         var request = Assert.Single(handler.CapturedRequests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal(
-            "https://api.warframe.market/v2/orders/item/wisp_prime_chassis_blueprint/top",
+            "https://api.warframe.market/v2/orders/item/wisp_prime_chassis_blueprint",
             request.RequestUri?.AbsoluteUri);
         Assert.DoesNotContain("/v1", request.RequestUri?.AbsoluteUri ?? string.Empty);
         AssertHeader(request, "Accept", "application/json");
@@ -147,7 +148,7 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
     [Fact]
     public async Task GetItemPriceAsync_EscapesSpecialCharactersAndSendsCustomPlatformHeader()
     {
-        var ordersJson = await ReadFixtureAsync("v2-top-orders-sample.json");
+        var ordersJson = await ReadFixtureAsync("v2-item-orders-sample.json");
         var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(JsonResponse(ordersJson)));
         using var httpClient = new HttpClient(handler);
         using var provider = CreateProvider(httpClient);
@@ -157,7 +158,7 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
         Assert.Equal(PriceQuoteStatus.Available, quote.Status);
         var request = Assert.Single(handler.CapturedRequests);
         Assert.Equal(
-            "https://api.warframe.market/v2/orders/item/item%2Fwith%20space/top",
+            "https://api.warframe.market/v2/orders/item/item%2Fwith%20space",
             request.RequestUri?.AbsoluteUri);
         AssertHeader(request, "Platform", "playstation");
     }
@@ -168,24 +169,20 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
         const string onlineOnlyJson = """
             {
               "apiVersion": "0.25.0",
-              "data": {
-                "sell": [
-                  {
-                    "type": "sell",
-                    "platinum": 20,
-                    "visible": true,
-                    "user": { "status": "online" }
-                  }
-                ],
-                "buy": [
-                  {
-                    "type": "buy",
-                    "platinum": 10,
-                    "visible": true,
-                    "user": { "status": "ingame" }
-                  }
-                ]
-              },
+              "data": [
+                {
+                  "type": "sell",
+                  "platinum": 20,
+                  "visible": true,
+                  "user": { "status": "online" }
+                },
+                {
+                  "type": "buy",
+                  "platinum": 10,
+                  "visible": true,
+                  "user": { "status": "ingame" }
+                }
+              ],
               "error": null
             }
             """;
@@ -196,14 +193,15 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
         var quote = await provider.GetItemPriceAsync("wisp_prime_chassis_blueprint");
 
         Assert.Equal(PriceQuoteStatus.NoInGameSellers, quote.Status);
-        Assert.Null(quote.MedianPlatinum);
+        Assert.Null(quote.LowestPlatinum);
+        Assert.Null(quote.LowerQuartilePlatinum);
         Assert.Equal(0, quote.SampleCount);
     }
 
     [Fact]
     public async Task GetItemPriceAsync_EnforcesRateLimitAcrossRapidRequests()
     {
-        var ordersJson = await ReadFixtureAsync("v2-top-orders-sample.json");
+        var ordersJson = await ReadFixtureAsync("v2-item-orders-sample.json");
         var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(JsonResponse(ordersJson)));
         using var httpClient = new HttpClient(handler);
         using var provider = CreateProvider(httpClient);
@@ -236,7 +234,8 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
         var quote = await provider.GetItemPriceAsync(itemKey);
 
         Assert.Equal(PriceQuoteStatus.NotFound, quote.Status);
-        Assert.Null(quote.MedianPlatinum);
+        Assert.Null(quote.LowestPlatinum);
+        Assert.Null(quote.LowerQuartilePlatinum);
         Assert.Equal(0, quote.SampleCount);
         Assert.Empty(handler.CapturedRequests);
     }
@@ -251,7 +250,8 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
         var quote = await provider.GetItemPriceAsync("nonexistent_prime_part");
 
         Assert.Equal(PriceQuoteStatus.NotFound, quote.Status);
-        Assert.Null(quote.MedianPlatinum);
+        Assert.Null(quote.LowestPlatinum);
+        Assert.Null(quote.LowerQuartilePlatinum);
         Assert.Equal(0, quote.SampleCount);
     }
 

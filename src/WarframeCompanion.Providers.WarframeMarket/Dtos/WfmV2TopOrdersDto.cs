@@ -2,15 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace WarframeCompanion.Providers.WarframeMarket.Dtos;
 
-internal sealed class WfmV2TopOrdersDataDto
-{
-    [JsonPropertyName("sell")]
-    public List<WfmV2OrderDto>? Sell { get; init; }
-
-    [JsonPropertyName("buy")]
-    public List<WfmV2OrderDto>? Buy { get; init; }
-}
-
 internal sealed class WfmV2OrderDto
 {
     [JsonPropertyName("type")]

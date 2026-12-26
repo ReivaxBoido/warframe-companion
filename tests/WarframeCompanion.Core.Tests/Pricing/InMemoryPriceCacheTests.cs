@@ -27,7 +27,7 @@ public sealed class InMemoryPriceCacheTests
     [Fact]
     public void TryGet_WithinTtl_ReturnsCachedAvailableQuote()
     {
-        var expected = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5);
+        var expected = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 30, 35, 5);
         _cache.Set("wisp_prime_chassis_blueprint", "pc", expected);
         _timeProvider.Advance(TimeSpan.FromSeconds(89));
 
@@ -40,7 +40,7 @@ public sealed class InMemoryPriceCacheTests
     [Fact]
     public void TryGet_AfterTtlExpires_ReturnsFalseAndEvictsEntry()
     {
-        var expected = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5);
+        var expected = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 30, 35, 5);
         _cache.Set("wisp_prime_chassis_blueprint", "pc", expected);
         _timeProvider.Advance(TimeSpan.FromSeconds(91));
 
@@ -53,8 +53,8 @@ public sealed class InMemoryPriceCacheTests
     [Fact]
     public void TryGet_IsolatesEntriesByPlatform()
     {
-        var pcQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5);
-        var psQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 60, 4);
+        var pcQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 30, 35, 5);
+        var psQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 50, 60, 4);
         _cache.Set("wisp_prime_chassis_blueprint", "pc", pcQuote);
         _cache.Set("wisp_prime_chassis_blueprint", "playstation", psQuote);
 
@@ -63,21 +63,24 @@ public sealed class InMemoryPriceCacheTests
         var xboxHit = _cache.TryGet("wisp_prime_chassis_blueprint", "xbox", out var actualXbox);
 
         Assert.True(pcHit);
-        Assert.Equal(45, actualPc?.MedianPlatinum);
+        Assert.Equal(30, actualPc?.LowestPlatinum);
+        Assert.Equal(35, actualPc?.LowerQuartilePlatinum);
         Assert.True(psHit);
-        Assert.Equal(60, actualPs?.MedianPlatinum);
+        Assert.Equal(50, actualPs?.LowestPlatinum);
+        Assert.Equal(60, actualPs?.LowerQuartilePlatinum);
         Assert.False(xboxHit);
         Assert.Null(actualXbox);
     }
 
     [Theory]
-    [InlineData(PriceQuoteStatus.NoInGameSellers, null)]
-    [InlineData(PriceQuoteStatus.NotFound, null)]
-    [InlineData(PriceQuoteStatus.Error, null)]
-    [InlineData(PriceQuoteStatus.Available, null)]
-    public void Set_IgnoresNonAvailableOrNullMedianQuotes(PriceQuoteStatus status, int? median)
+    [InlineData(PriceQuoteStatus.NoInGameSellers, null, null)]
+    [InlineData(PriceQuoteStatus.NotFound, null, null)]
+    [InlineData(PriceQuoteStatus.Error, null, null)]
+    [InlineData(PriceQuoteStatus.Available, null, 35)]
+    [InlineData(PriceQuoteStatus.Available, 30, null)]
+    public void Set_IgnoresNonAvailableOrIncompleteQuotes(PriceQuoteStatus status, int? lowest, int? lowerQuartile)
     {
-        var quote = new MarketPriceQuote("wisp_prime_chassis_blueprint", status, median, 0);
+        var quote = new MarketPriceQuote("wisp_prime_chassis_blueprint", status, lowest, lowerQuartile, 0);
 
         _cache.Set("wisp_prime_chassis_blueprint", "pc", quote);
 
@@ -90,7 +93,7 @@ public sealed class InMemoryPriceCacheTests
         _cache.Set(
             "wisp_prime_chassis_blueprint",
             "pc",
-            new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 45, 5));
+            new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 30, 35, 5));
 
         _cache.Clear();
 

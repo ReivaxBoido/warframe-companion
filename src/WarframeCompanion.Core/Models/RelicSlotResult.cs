@@ -6,5 +6,6 @@ public sealed record RelicSlotResult(
     SlotDisplayStatus Status,
     string DisplayLabel,
     string? MatchedItemName = null,
-    int? MedianPlatinum = null,
+    int? LowestPlatinum = null,
+    int? LowerQuartilePlatinum = null,
     string? ErrorMessage = null);
