@@ -592,6 +592,48 @@ public sealed class RelicPriceLookupServiceTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task LookupSlotsAsync_ForwardsCrossplayAndIsolatesCacheBetweenCrossplayModes()
+    {
+        var callNumber = 0;
+        _provider.PriceResponder = (itemKey, _, _) =>
+        {
+            callNumber++;
+            return callNumber == 1
+                ? Task.FromResult(new MarketPriceQuote(itemKey, PriceQuoteStatus.Available, 30, 34, 6))
+                : Task.FromResult(new MarketPriceQuote(itemKey, PriceQuoteStatus.Available, 38, 41, 4));
+        };
+
+        var crossplayFirst = await _service.LookupSlotsAsync(
+            ["Wisp Prime Chassis Blueprint"],
+            "pc",
+            crossplay: true);
+        var pcOnlyFirst = await _service.LookupSlotsAsync(
+            ["Wisp Prime Chassis Blueprint"],
+            "pc",
+            crossplay: false);
+        var crossplaySecond = await _service.LookupSlotsAsync(
+            ["Wisp Prime Chassis Blueprint"],
+            "pc",
+            crossplay: true);
+        var pcOnlySecond = await _service.LookupSlotsAsync(
+            ["Wisp Prime Chassis Blueprint"],
+            "pc",
+            crossplay: false);
+
+        Assert.Equal("30p | 34p", crossplayFirst[0].DisplayLabel);
+        Assert.Equal("38p | 41p", pcOnlyFirst[0].DisplayLabel);
+        Assert.Equal("30p | 34p", crossplaySecond[0].DisplayLabel);
+        Assert.Equal("38p | 41p", pcOnlySecond[0].DisplayLabel);
+        Assert.Equal(2, _provider.PriceCallCount);
+        Assert.Equal(
+            [
+                ("wisp_prime_chassis_blueprint", "pc", true),
+                ("wisp_prime_chassis_blueprint", "pc", false)
+            ],
+            _provider.CapturedLookups);
+    }
+
     private static List<OcrWordBox> CreateWordRow(IReadOnlyList<string> labels, double topY)
     {
         var words = new List<OcrWordBox>();

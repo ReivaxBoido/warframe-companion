@@ -17,6 +17,7 @@ internal sealed class FakeMarketPriceProvider : IMarketPriceProvider
         (itemKey, _, _) => Task.FromResult(new MarketPriceQuote(itemKey, PriceQuoteStatus.Available, 15, 20, 5));
 
     public ConcurrentDictionary<string, int> PriceCallsByKey { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<(string ItemKey, string Platform, bool Crossplay)> CapturedLookups { get; } = [];
 
     public int CatalogCallCount => Volatile.Read(ref _catalogCallCount);
     public int PriceCallCount => Volatile.Read(ref _priceCallCount);
@@ -31,10 +32,16 @@ internal sealed class FakeMarketPriceProvider : IMarketPriceProvider
     public Task<MarketPriceQuote> GetItemPriceAsync(
         string itemKey,
         string platform = "pc",
+        bool crossplay = true,
         CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _priceCallCount);
         PriceCallsByKey.AddOrUpdate(itemKey, 1, (_, existing) => existing + 1);
+        lock (CapturedLookups)
+        {
+            CapturedLookups.Add((itemKey, platform, crossplay));
+        }
+
         return PriceResponder(itemKey, platform, cancellationToken);
     }
 

@@ -23,9 +23,9 @@ public sealed class ConfigStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task SaveAsyncAndLoadAsync_RoundTripsValidSettingsAndWritesOnlyThreeKeys()
+    public async Task SaveAsyncAndLoadAsync_RoundTripsValidSettingsAndWritesExpectedKeys()
     {
-        var input = new AppConfig("F10", "xbox", 25);
+        var input = new AppConfig("F10", "xbox", 25, Crossplay: false);
 
         await _store.SaveAsync(input);
         var loaded = await _store.LoadAsync();
@@ -34,7 +34,7 @@ public sealed class ConfigStoreTests : IDisposable
         var propertyNames = document.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray();
 
         Assert.Equal(input, loaded);
-        Assert.Equal(["hotkey", "overlayTimeoutSeconds", "platform"], propertyNames);
+        Assert.Equal(["crossplay", "hotkey", "overlayTimeoutSeconds", "platform"], propertyNames);
     }
 
     [Fact]
@@ -91,6 +91,21 @@ public sealed class ConfigStoreTests : IDisposable
         var loaded = await _store.LoadAsync();
 
         Assert.Equal(new AppConfig("F11", "pc", 15), loaded);
+    }
+
+    [Fact]
+    public async Task LoadAsync_WhenCrossplayMissingFromLegacyJson_DefaultsCrossplayToTrue()
+    {
+        Directory.CreateDirectory(_tempDirectory);
+        await File.WriteAllTextAsync(
+            Path.Combine(_tempDirectory, ConfigStore.FileName),
+            """{ "hotkey": "F11", "platform": "pc", "overlayTimeoutSeconds": 20 }""");
+
+        var loaded = await _store.LoadAsync();
+
+        Assert.True(AppConfig.Default.Crossplay);
+        Assert.True(loaded.Crossplay);
+        Assert.Equal(new AppConfig("F11", "pc", 20, Crossplay: true), loaded);
     }
 
     public void Dispose()
