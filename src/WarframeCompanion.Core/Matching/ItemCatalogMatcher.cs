@@ -7,12 +7,46 @@ public sealed class ItemCatalogMatcher
     public const double DefaultMinimumConfidence = 0.80;
 
     private const int MinimumInputLength = 4;
+    private const double MinimumPrefixConfidence = 0.65;
+    private const double MinimumFormaTokenConfidence = 0.80;
+    private const string FormaToken = "forma";
+    private const string BlueprintToken = "blueprint";
     private const string BlueprintSuffix = " blueprint";
 
-    private static readonly string[] UntradeableTargets =
+    private static readonly string[] ComponentBlueprintSuffixes =
     [
-        "forma blueprint",
-        "forma"
+        " chassis blueprint",
+        " neuroptics blueprint",
+        " systems blueprint",
+        " harness blueprint",
+        " wings blueprint"
+    ];
+
+    private static readonly (string Suffix, int WordCount)[] GuardedPartSuffixes =
+    [
+        (" chassis blueprint", 2),
+        (" neuroptics blueprint", 2),
+        (" systems blueprint", 2),
+        (" harness blueprint", 2),
+        (" wings blueprint", 2),
+        (" blueprint", 1),
+        (" chassis", 1),
+        (" neuroptics", 1),
+        (" systems", 1),
+        (" receiver", 1),
+        (" barrel", 1),
+        (" stock", 1),
+        (" handle", 1),
+        (" blade", 1),
+        (" guard", 1),
+        (" pouch", 1),
+        (" buckle", 1),
+        (" gauntlet", 1),
+        (" carapace", 1),
+        (" cerebrum", 1),
+        (" ornament", 1),
+        (" string", 1),
+        (" stars", 1)
     ];
 
     private readonly List<NormalizedCandidate> _candidates;
@@ -50,41 +84,36 @@ public sealed class ItemCatalogMatcher
 
     private bool IsUntradeableMatch(string normalizedInput)
     {
-        foreach (var target in UntradeableTargets)
+        var words = normalizedInput.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length switch
         {
-            if (CalculateSimilarity(normalizedInput, target) >= _minimumConfidence)
-            {
-                return true;
-            }
-        }
-
-        return false;
+            1 => CalculateSimilarity(words[0], FormaToken) >= MinimumFormaTokenConfidence,
+            2 => CalculateSimilarity(words[0], FormaToken) >= MinimumFormaTokenConfidence &&
+                 CalculateSimilarity(words[1], BlueprintToken) >= _minimumConfidence,
+            _ => false
+        };
     }
 
-    private NormalizedCandidate? FindExactCandidate(string normalizedInput)
-    {
-        var withBlueprint = AppendBlueprintIfMissing(normalizedInput);
-
-        return _candidates
+    private NormalizedCandidate? FindExactCandidate(string normalizedInput) =>
+        _candidates
             .Where(candidate =>
                 string.Equals(candidate.NormalizedName, normalizedInput, StringComparison.Ordinal) ||
-                (withBlueprint is not null &&
-                 string.Equals(candidate.NormalizedName, withBlueprint, StringComparison.Ordinal)))
+                (candidate.NormalizedNameWithoutBlueprint is not null &&
+                 string.Equals(candidate.NormalizedNameWithoutBlueprint, normalizedInput, StringComparison.Ordinal)))
             .OrderBy(candidate => Math.Abs(candidate.NormalizedName.Length - normalizedInput.Length))
             .ThenBy(candidate => candidate.Item.ItemKey, StringComparer.Ordinal)
             .FirstOrDefault();
-    }
 
     private ItemMatchResult FindBestFuzzyMatch(string normalizedInput)
     {
-        var withBlueprint = AppendBlueprintIfMissing(normalizedInput);
+        var inputWords = normalizedInput.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         NormalizedCandidate? bestCandidate = null;
         var bestScore = 0.0;
         var bestLengthDelta = int.MaxValue;
 
         foreach (var candidate in _candidates)
         {
-            var score = ScoreCandidate(candidate.NormalizedName, normalizedInput, withBlueprint);
+            var score = ScoreCandidate(candidate, normalizedInput, inputWords);
             var lengthDelta = Math.Abs(candidate.NormalizedName.Length - normalizedInput.Length);
 
             if (IsBetterCandidate(candidate, score, lengthDelta, bestCandidate, bestScore, bestLengthDelta))
@@ -103,19 +132,70 @@ public sealed class ItemCatalogMatcher
         return new ItemMatchResult(MatchStatus.Matched, bestCandidate.Item, bestScore, normalizedInput);
     }
 
-    private static double ScoreCandidate(string candidateName, string normalizedInput, string? withBlueprint)
+    private static double ScoreCandidate(
+        NormalizedCandidate candidate,
+        string normalizedInput,
+        string[] inputWords)
     {
-        var score = CalculateSimilarity(normalizedInput, candidateName);
-        if (withBlueprint is not null && candidateName.EndsWith(BlueprintSuffix, StringComparison.Ordinal))
+        var score = ScoreTarget(normalizedInput, inputWords, candidate.NormalizedName);
+        if (candidate.NormalizedNameWithoutBlueprint is not null)
         {
-            var blueprintScore = CalculateSimilarity(withBlueprint, candidateName);
-            if (blueprintScore > score)
+            var withoutBlueprintScore = ScoreTarget(
+                normalizedInput,
+                inputWords,
+                candidate.NormalizedNameWithoutBlueprint);
+            if (withoutBlueprintScore > score)
             {
-                score = blueprintScore;
+                score = withoutBlueprintScore;
             }
         }
 
         return score;
+    }
+
+    private static double ScoreTarget(
+        string normalizedInput,
+        string[] inputWords,
+        string targetName)
+    {
+        foreach (var (suffix, suffixWordCount) in GuardedPartSuffixes)
+        {
+            if (!targetName.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var targetPrefix = targetName[..^suffix.Length];
+            var bestPrefixSimilarity = 0.0;
+
+            if (inputWords.Length > suffixWordCount)
+            {
+                var wordPrefix = string.Join(' ', inputWords[..^suffixWordCount]);
+                bestPrefixSimilarity = Math.Max(
+                    bestPrefixSimilarity,
+                    CalculateSimilarity(wordPrefix, targetPrefix));
+            }
+
+            if (normalizedInput.Length > suffix.Length)
+            {
+                var charPrefix = normalizedInput[..^suffix.Length].Trim();
+                if (charPrefix.Length > 0)
+                {
+                    bestPrefixSimilarity = Math.Max(
+                        bestPrefixSimilarity,
+                        CalculateSimilarity(charPrefix, targetPrefix));
+                }
+            }
+
+            if (bestPrefixSimilarity < MinimumPrefixConfidence)
+            {
+                return 0.0;
+            }
+
+            break;
+        }
+
+        return CalculateSimilarity(normalizedInput, targetName);
     }
 
     private static bool IsBetterCandidate(
@@ -150,14 +230,23 @@ public sealed class ItemCatalogMatcher
         return string.CompareOrdinal(candidate.Item.ItemKey, bestCandidate.Item.ItemKey) < 0;
     }
 
-    private static string? AppendBlueprintIfMissing(string normalizedInput) =>
-        normalizedInput.EndsWith(BlueprintSuffix, StringComparison.Ordinal)
-            ? null
-            : normalizedInput + BlueprintSuffix;
+    private static string? StripComponentBlueprintSuffix(string normalizedName)
+    {
+        foreach (var suffix in ComponentBlueprintSuffixes)
+        {
+            if (normalizedName.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                return normalizedName[..^BlueprintSuffix.Length];
+            }
+        }
+
+        return null;
+    }
 
     private static bool IsExcludedInputSuffix(string normalizedInput) =>
         normalizedInput.EndsWith(" set", StringComparison.Ordinal) ||
-        normalizedInput.EndsWith(" relic", StringComparison.Ordinal);
+        normalizedInput.EndsWith(" relic", StringComparison.Ordinal) ||
+        normalizedInput.EndsWith(" prime", StringComparison.Ordinal);
 
     private static double CalculateSimilarity(string left, string right)
     {
@@ -216,7 +305,10 @@ public sealed class ItemCatalogMatcher
             var normalizedName = OcrTextNormalizer.Normalize(item.DisplayName);
             if (!string.IsNullOrEmpty(normalizedName))
             {
-                candidates.Add(new NormalizedCandidate(item, normalizedName));
+                candidates.Add(new NormalizedCandidate(
+                    item,
+                    normalizedName,
+                    StripComponentBlueprintSuffix(normalizedName)));
             }
         }
 
@@ -245,5 +337,8 @@ public sealed class ItemCatalogMatcher
     private static bool HasTag(MarketItem item, string tag) =>
         item.Tags.Any(existing => string.Equals(existing, tag, StringComparison.OrdinalIgnoreCase));
 
-    private sealed record NormalizedCandidate(MarketItem Item, string NormalizedName);
+    private sealed record NormalizedCandidate(
+        MarketItem Item,
+        string NormalizedName,
+        string? NormalizedNameWithoutBlueprint);
 }

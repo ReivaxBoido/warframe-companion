@@ -226,4 +226,145 @@ public sealed class ItemCatalogMatcherTests
         Assert.Equal(MatchStatus.Matched, result.Status);
         Assert.Equal("alpha_a_prime_part", result.MatchedItem?.ItemKey);
     }
+
+    [Theory]
+    [InlineData("Rhino Prime")]
+    [InlineData("Panthera Prime")]
+    [InlineData("Saryn Prime")]
+    [InlineData("Wisp Prime")]
+    public void Match_WithBarePrimeNameMissingPartType_ReturnsUnmatched(string input)
+    {
+        var catalog = new MarketItem[]
+        {
+            new("rhino_prime_blueprint", "Rhino Prime Blueprint", ["prime", "blueprint"]),
+            new("panthera_prime_blueprint", "Panthera Prime Blueprint", ["prime", "blueprint"]),
+            new("saryn_prime_blueprint", "Saryn Prime Blueprint", ["prime", "blueprint"]),
+            new("wisp_prime_blueprint", "Wisp Prime Blueprint", ["prime", "blueprint"]),
+            WispChassis
+        };
+        var matcher = new ItemCatalogMatcher(catalog);
+
+        var result = matcher.Match(input);
+
+        Assert.Equal(MatchStatus.Unmatched, result.Status);
+        Assert.Null(result.MatchedItem);
+    }
+
+    [Fact]
+    public void Match_WithSellPriceHeaderText_DoesNotFalselyMatchShortPrimeBlueprint()
+    {
+        var catalog = new MarketItem[]
+        {
+            new("knell_prime_blueprint", "Knell Prime Blueprint", ["prime", "blueprint"]),
+            new("velox_prime_blueprint", "Velox Prime Blueprint", ["prime", "blueprint"]),
+            new("volt_prime_blueprint", "Volt Prime Blueprint", ["prime", "blueprint"])
+        };
+        var matcher = new ItemCatalogMatcher(catalog);
+
+        var result = matcher.Match("SELL PRICE");
+
+        Assert.Equal(MatchStatus.Unmatched, result.Status);
+        Assert.Null(result.MatchedItem);
+    }
+
+    [Fact]
+    public void Match_WithGarbledWarframePrefixOnChassisBlueprint_ReturnsUnmatchedInsteadOfWrongWarframe()
+    {
+        var catalog = new MarketItem[]
+        {
+            new("gara_prime_chassis_blueprint", "Gara Prime Chassis Blueprint", ["prime", "blueprint"]),
+            new("ivara_prime_chassis_blueprint", "Ivara Prime Chassis Blueprint", ["prime", "blueprint"]),
+            new("saryn_prime_chassis_blueprint", "Saryn Prime Chassis Blueprint", ["prime", "blueprint"])
+        };
+        var matcher = new ItemCatalogMatcher(catalog);
+
+        var result = matcher.Match("SarßÅrÄme Chassis Blueprint");
+
+        Assert.Equal(MatchStatus.Unmatched, result.Status);
+        Assert.Null(result.MatchedItem);
+    }
+
+    [Theory]
+    [InlineData("Chassis Blueprint")]
+    [InlineData("o Plueprint")]
+    public void Match_WithOnlyPartSuffixAndNoItemName_ReturnsUnmatched(string input)
+    {
+        var catalog = new MarketItem[]
+        {
+            new("saryn_prime_chassis_blueprint", "Saryn Prime Chassis Blueprint", ["prime", "blueprint"]),
+            new("khora_prime_blueprint", "Khora Prime Blueprint", ["prime", "blueprint"])
+        };
+        var matcher = new ItemCatalogMatcher(catalog);
+
+        var result = matcher.Match(input);
+
+        Assert.Equal(MatchStatus.Unmatched, result.Status);
+        Assert.Null(result.MatchedItem);
+    }
+
+    [Theory]
+    [InlineData("Khora Prine Blueprint", "khora_prime_blueprint")]
+    [InlineData("Voit Prime Neuroptics Blueprint", "volt_prime_neuroptics_blueprint")]
+    [InlineData("Saryn Pr me Chassis Blueprint", "saryn_prime_chassis_blueprint")]
+    public void Match_WithSlightlyNoisyValidWarframePrefix_StillMatchesCorrectPrimePart(
+        string input,
+        string expectedItemKey)
+    {
+        var catalog = new MarketItem[]
+        {
+            new("khora_prime_blueprint", "Khora Prime Blueprint", ["prime", "blueprint"]),
+            new("volt_prime_neuroptics_blueprint", "Volt Prime Neuroptics Blueprint", ["prime", "blueprint"]),
+            new("saryn_prime_chassis_blueprint", "Saryn Prime Chassis Blueprint", ["prime", "blueprint"]),
+            new("gara_prime_chassis_blueprint", "Gara Prime Chassis Blueprint", ["prime", "blueprint"])
+        };
+        var matcher = new ItemCatalogMatcher(catalog);
+
+        var result = matcher.Match(input);
+
+        Assert.Equal(MatchStatus.Matched, result.Status);
+        Assert.Equal(expectedItemKey, result.MatchedItem?.ItemKey);
+    }
+
+    [Theory]
+    [InlineData("Voruna Blueprint")]
+    [InlineData("Khora Blueprint")]
+    [InlineData("Gara Blueprint")]
+    public void Match_WithNonFormaNamePlusBlueprint_DoesNotFalselyReturnUntradeableForma(string input)
+    {
+        var matcher = new ItemCatalogMatcher(DefaultCatalog);
+
+        var result = matcher.Match(input);
+
+        Assert.NotEqual(MatchStatus.Untradeable, result.Status);
+        Assert.Equal(MatchStatus.Unmatched, result.Status);
+        Assert.Null(result.MatchedItem);
+    }
+
+    [Theory]
+    [InlineData("Forna Blueprint")]
+    [InlineData("F0RMA")]
+    public void Match_WithTypoInFormaBlueprint_StillReturnsUntradeable(string input)
+    {
+        var matcher = new ItemCatalogMatcher(DefaultCatalog);
+
+        var result = matcher.Match(input);
+
+        Assert.Equal(MatchStatus.Untradeable, result.Status);
+        Assert.Null(result.MatchedItem);
+    }
+
+    [Fact]
+    public void Match_WithMergedPrimeAndComponentWord_MatchesVorunaPrimeNeuropticsBlueprint()
+    {
+        var vorunaNeuroptics = new MarketItem(
+            "voruna_prime_neuroptics_blueprint",
+            "Voruna Prime Neuroptics Blueprint",
+            ["prime", "blueprint"]);
+        var matcher = new ItemCatalogMatcher([vorunaNeuroptics, WispNeuroptics]);
+
+        var result = matcher.Match("Voruna Primetéuroptics Blueprint");
+
+        Assert.Equal(MatchStatus.Matched, result.Status);
+        Assert.Equal("voruna_prime_neuroptics_blueprint", result.MatchedItem?.ItemKey);
+    }
 }

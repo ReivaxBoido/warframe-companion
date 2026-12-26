@@ -141,4 +141,23 @@ public sealed class RewardSlotClustererTests
         Assert.Equal("Wukong Prime Systems Blueprint", slot.RawOcrText);
         Assert.Equal(new ScreenRect(663, 21, 211, 44), slot.RelativeBounds);
     }
+
+    [Fact]
+    public void ClusterWords_SkipsLeadingOwnedCountNoiseAboveInventoryCardLabel()
+    {
+        var words = new[]
+        {
+            new OcrWordBox("11", 408, 806, 20, 14),
+            new OcrWordBox("Lavos'", 412, 841, 60, 20),
+            new OcrWordBox("Prime", 478, 841, 52, 20),
+            new OcrWordBox("Systems", 376, 874, 78, 20),
+            new OcrWordBox("Blueprint", 460, 874, 82, 20)
+        };
+
+        var slots = RewardSlotClusterer.ClusterWords(words, bandWidth: 1751, maxSlots: 12);
+
+        var slot = Assert.Single(slots);
+        Assert.Equal("Lavos' Prime Systems Blueprint", slot.RawOcrText);
+        Assert.Equal(new ScreenRect(376, 841, 166, 53), slot.RelativeBounds);
+    }
 }
