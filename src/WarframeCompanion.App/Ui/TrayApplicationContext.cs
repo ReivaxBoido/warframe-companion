@@ -152,7 +152,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             texts,
             _config.Platform,
             result => UpdateBadgeOnUiThread(result, cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            _config.Crossplay);
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -427,7 +428,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         CancellationToken cancellationToken)
     {
         var texts = slots.Select(slot => (string?)slot.RawOcrText).ToArray();
-        return _lookupService.LookupSlotsAsync(texts, _config.Platform, cancellationToken);
+        return _lookupService.LookupSlotsAsync(texts, _config.Platform, cancellationToken, _config.Crossplay);
     }
 
     private static bool NeedsHighContrastRetry(

@@ -8,6 +8,7 @@ internal sealed class SettingsDialog : Form
     private readonly Label _hotkeyHintLabel;
     private readonly ComboBox _platformCombo;
     private readonly NumericUpDown _timeoutInput;
+    private readonly CheckBox _crossplayCheckBox;
     private string _selectedHotkey;
 
     public SettingsDialog(AppConfig currentConfig)
@@ -19,7 +20,7 @@ internal sealed class SettingsDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(360, 220);
+        ClientSize = new Size(360, 255);
 
         var hotkeyLabel = new Label
         {
@@ -83,11 +84,19 @@ internal sealed class SettingsDialog : Form
             Width = 180
         };
 
+        _crossplayCheckBox = new CheckBox
+        {
+            Text = "Include cross-platform sellers (Crossplay)",
+            Checked = currentConfig.Crossplay,
+            AutoSize = true,
+            Location = new Point(20, 160)
+        };
+
         var saveButton = new Button
         {
             Text = "Save",
             DialogResult = DialogResult.OK,
-            Location = new Point(175, 170),
+            Location = new Point(175, 205),
             Width = 75
         };
 
@@ -95,7 +104,7 @@ internal sealed class SettingsDialog : Form
         {
             Text = "Cancel",
             DialogResult = DialogResult.Cancel,
-            Location = new Point(260, 170),
+            Location = new Point(260, 205),
             Width = 75
         };
 
@@ -110,6 +119,7 @@ internal sealed class SettingsDialog : Form
             _platformCombo,
             timeoutLabel,
             _timeoutInput,
+            _crossplayCheckBox,
             saveButton,
             cancelButton
         ]);
@@ -118,7 +128,8 @@ internal sealed class SettingsDialog : Form
     public AppConfig UpdatedConfig => new AppConfig(
         _selectedHotkey,
         _platformCombo.SelectedItem?.ToString() ?? AppConfig.DefaultPlatform,
-        (int)_timeoutInput.Value).Normalize();
+        (int)_timeoutInput.Value,
+        _crossplayCheckBox.Checked).Normalize();
 
     private void HandleHotkeyKeyDown(object? sender, KeyEventArgs e)
     {

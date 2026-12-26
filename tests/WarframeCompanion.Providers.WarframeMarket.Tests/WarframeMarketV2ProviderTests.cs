@@ -141,8 +141,25 @@ public sealed class WarframeMarketV2ProviderTests : IDisposable
         Assert.DoesNotContain("/v1", request.RequestUri?.AbsoluteUri ?? string.Empty);
         AssertHeader(request, "Accept", "application/json");
         AssertHeader(request, "Platform", "pc");
+        AssertHeader(request, "Crossplay", "true");
         AssertHeader(request, "Language", "en");
         AssertHeader(request, "User-Agent", WarframeMarketV2Provider.DefaultUserAgent);
+    }
+
+    [Fact]
+    public async Task GetItemPriceAsync_WhenCrossplayIsDisabled_SendsCrossplayFalseHeader()
+    {
+        var ordersJson = await ReadFixtureAsync("v2-item-orders-sample.json");
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(JsonResponse(ordersJson)));
+        using var httpClient = new HttpClient(handler);
+        using var provider = CreateProvider(httpClient);
+
+        var quote = await provider.GetItemPriceAsync("wisp_prime_chassis_blueprint", platform: "pc", crossplay: false);
+
+        Assert.Equal(PriceQuoteStatus.Available, quote.Status);
+        var request = Assert.Single(handler.CapturedRequests);
+        AssertHeader(request, "Platform", "pc");
+        AssertHeader(request, "Crossplay", "false");
     }
 
     [Fact]
