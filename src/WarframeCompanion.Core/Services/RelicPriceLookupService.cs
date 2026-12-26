@@ -29,14 +29,16 @@ public sealed class RelicPriceLookupService : IDisposable
     public Task<IReadOnlyList<RelicSlotResult>> LookupSlotsAsync(
         IReadOnlyList<string?> slotTexts,
         string platform = AppConfig.DefaultPlatform,
-        CancellationToken cancellationToken = default) =>
-        LookupSlotsAsync(slotTexts, platform, onSlotResolved: null, cancellationToken);
+        CancellationToken cancellationToken = default,
+        bool crossplay = AppConfig.DefaultCrossplay) =>
+        LookupSlotsAsync(slotTexts, platform, onSlotResolved: null, cancellationToken, crossplay);
 
     public async Task<IReadOnlyList<RelicSlotResult>> LookupSlotsAsync(
         IReadOnlyList<string?> slotTexts,
         string platform,
         Action<RelicSlotResult>? onSlotResolved,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool crossplay = AppConfig.DefaultCrossplay)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (slotTexts.Count == 0)
@@ -76,7 +78,7 @@ public sealed class RelicPriceLookupService : IDisposable
             }
 
             var item = match.MatchedItem;
-            if (_priceCache.TryGet(item.ItemKey, normalizedPlatform, out var cached) && cached is not null)
+            if (_priceCache.TryGet(item.ItemKey, normalizedPlatform, crossplay, out var cached) && cached is not null)
             {
                 results[index] = MapMatchedSlot(index, rawText, item, cached);
                 onSlotResolved?.Invoke(results[index]);
@@ -100,6 +102,7 @@ public sealed class RelicPriceLookupService : IDisposable
                     group.SlotIndices,
                     slotTexts,
                     normalizedPlatform,
+                    crossplay,
                     results,
                     onSlotResolved,
                     cancellationToken))
@@ -176,7 +179,8 @@ public sealed class RelicPriceLookupService : IDisposable
     public async Task<CandidateRowLookupResult?> LookupBestRowAsync(
         IReadOnlyList<IReadOnlyList<DetectedRewardSlot>> candidateRows,
         string platform = AppConfig.DefaultPlatform,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool crossplay = AppConfig.DefaultCrossplay)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var nonEmptyRows = candidateRows.Where(row => row.Count > 0).ToArray();
@@ -207,7 +211,7 @@ public sealed class RelicPriceLookupService : IDisposable
 
         var winningRow = SelectBestEvaluation(matchingRows).Row;
         var texts = winningRow.Select(slot => (string?)slot.RawOcrText).ToArray();
-        var results = await LookupSlotsAsync(texts, platform, cancellationToken).ConfigureAwait(false);
+        var results = await LookupSlotsAsync(texts, platform, cancellationToken, crossplay).ConfigureAwait(false);
         return new CandidateRowLookupResult(winningRow, results);
     }
 
@@ -346,13 +350,14 @@ public sealed class RelicPriceLookupService : IDisposable
         IReadOnlyList<int> slotIndices,
         IReadOnlyList<string?> slotTexts,
         string platform,
+        bool crossplay,
         RelicSlotResult[] results,
         Action<RelicSlotResult>? onSlotResolved,
         CancellationToken cancellationToken)
     {
-        var quote = await _priceProvider.GetItemPriceAsync(item.ItemKey, platform, cancellationToken)
+        var quote = await _priceProvider.GetItemPriceAsync(item.ItemKey, platform, crossplay, cancellationToken)
             .ConfigureAwait(false);
-        _priceCache.Set(quote.ItemKey, platform, quote);
+        _priceCache.Set(quote.ItemKey, platform, crossplay, quote);
 
         foreach (var slotIndex in slotIndices)
         {

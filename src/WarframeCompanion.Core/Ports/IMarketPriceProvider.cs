@@ -9,6 +9,7 @@ public interface IMarketPriceProvider
     Task<MarketPriceQuote> GetItemPriceAsync(
         string itemKey,
         string platform = "pc",
+        bool crossplay = true,
         CancellationToken cancellationToken = default);
 
     Task ClearCatalogCacheAsync(CancellationToken cancellationToken = default);

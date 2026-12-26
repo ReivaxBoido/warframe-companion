@@ -1,3 +1,4 @@
+using WarframeCompanion.Core.Config;
 using WarframeCompanion.Core.Models;
 
 namespace WarframeCompanion.Core.Pricing;
@@ -17,9 +18,12 @@ public sealed class InMemoryPriceCache
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public bool TryGet(string itemKey, string platform, out MarketPriceQuote? quote)
+    public bool TryGet(string itemKey, string platform, out MarketPriceQuote? quote) =>
+        TryGet(itemKey, platform, AppConfig.DefaultCrossplay, out quote);
+
+    public bool TryGet(string itemKey, string platform, bool crossplay, out MarketPriceQuote? quote)
     {
-        var key = CreateKey(itemKey, platform);
+        var key = CreateKey(itemKey, platform, crossplay);
         lock (_lock)
         {
             if (_entries.TryGetValue(key, out var entry))
@@ -38,7 +42,10 @@ public sealed class InMemoryPriceCache
         return false;
     }
 
-    public void Set(string itemKey, string platform, MarketPriceQuote quote)
+    public void Set(string itemKey, string platform, MarketPriceQuote quote) =>
+        Set(itemKey, platform, AppConfig.DefaultCrossplay, quote);
+
+    public void Set(string itemKey, string platform, bool crossplay, MarketPriceQuote quote)
     {
         if (quote.Status != PriceQuoteStatus.Available ||
             quote.LowestPlatinum is null ||
@@ -47,7 +54,7 @@ public sealed class InMemoryPriceCache
             return;
         }
 
-        var key = CreateKey(itemKey, platform);
+        var key = CreateKey(itemKey, platform, crossplay);
         lock (_lock)
         {
             _entries[key] = new CacheEntry(quote, _timeProvider.GetUtcNow());
@@ -62,11 +69,12 @@ public sealed class InMemoryPriceCache
         }
     }
 
-    private static CacheKey CreateKey(string itemKey, string platform) =>
+    private static CacheKey CreateKey(string itemKey, string platform, bool crossplay) =>
         new(
             (itemKey ?? string.Empty).Trim().ToLowerInvariant(),
-            (platform ?? string.Empty).Trim().ToLowerInvariant());
+            (platform ?? string.Empty).Trim().ToLowerInvariant(),
+            crossplay);
 
-    private readonly record struct CacheKey(string ItemKey, string Platform);
+    private readonly record struct CacheKey(string ItemKey, string Platform, bool Crossplay);
     private sealed record CacheEntry(MarketPriceQuote Quote, DateTimeOffset StoredAtUtc);
 }

@@ -50,7 +50,8 @@ public sealed class ConfigStore
             return new AppConfig(
                 dto.Hotkey ?? AppConfig.DefaultHotkey,
                 dto.Platform ?? AppConfig.DefaultPlatform,
-                dto.OverlayTimeoutSeconds ?? AppConfig.DefaultOverlayTimeoutSeconds).Normalize();
+                dto.OverlayTimeoutSeconds ?? AppConfig.DefaultOverlayTimeoutSeconds,
+                dto.Crossplay ?? AppConfig.DefaultCrossplay).Normalize();
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -61,7 +62,11 @@ public sealed class ConfigStore
     public async Task SaveAsync(AppConfig config, CancellationToken cancellationToken = default)
     {
         var normalized = config.Normalize();
-        var dto = new ConfigDto(normalized.Hotkey, normalized.Platform, normalized.OverlayTimeoutSeconds);
+        var dto = new ConfigDto(
+            normalized.Hotkey,
+            normalized.Platform,
+            normalized.OverlayTimeoutSeconds,
+            normalized.Crossplay);
 
         Directory.CreateDirectory(_configDirectory);
         var tempFilePath = Path.Combine(_configDirectory, $"config.{Guid.NewGuid():N}.tmp");
@@ -97,5 +102,9 @@ public sealed class ConfigStore
         }
     }
 
-    private sealed record ConfigDto(string? Hotkey, string? Platform, int? OverlayTimeoutSeconds);
+    private sealed record ConfigDto(
+        string? Hotkey,
+        string? Platform,
+        int? OverlayTimeoutSeconds,
+        bool? Crossplay);
 }

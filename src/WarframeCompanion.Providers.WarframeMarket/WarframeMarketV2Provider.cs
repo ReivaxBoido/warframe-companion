@@ -68,6 +68,7 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
     public async Task<MarketPriceQuote> GetItemPriceAsync(
         string itemKey,
         string platform = DefaultPlatform,
+        bool crossplay = true,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(itemKey))
@@ -81,7 +82,7 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
             : platform.Trim().ToLowerInvariant();
         var escapedKey = Uri.EscapeDataString(trimmedKey);
 
-        using var request = CreateRequest($"orders/item/{escapedKey}", normalizedPlatform);
+        using var request = CreateRequest($"orders/item/{escapedKey}", normalizedPlatform, crossplay);
         using var timeoutCts = CreateTimeoutCancellation(cancellationToken);
 
         try
@@ -268,11 +269,16 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
             _ => SellerStatus.Unknown
         };
 
-    private static HttpRequestMessage CreateRequest(string relativePath, string platform)
+    private static HttpRequestMessage CreateRequest(string relativePath, string platform, bool? crossplay = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, new Uri(BaseUri, relativePath));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Add("Platform", string.IsNullOrWhiteSpace(platform) ? DefaultPlatform : platform);
+        if (crossplay is not null)
+        {
+            request.Headers.Add("Crossplay", crossplay.Value ? "true" : "false");
+        }
+
         request.Headers.Add("Language", "en");
         request.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
         return request;

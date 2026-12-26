@@ -1,9 +1,14 @@
 namespace WarframeCompanion.Core.Config;
 
-public sealed record AppConfig(string Hotkey, string Platform, int OverlayTimeoutSeconds)
+public sealed record AppConfig(
+    string Hotkey,
+    string Platform,
+    int OverlayTimeoutSeconds,
+    bool Crossplay = AppConfig.DefaultCrossplay)
 {
     public const string DefaultHotkey = "F9";
     public const string DefaultPlatform = "pc";
+    public const bool DefaultCrossplay = true;
     public const int DefaultOverlayTimeoutSeconds = 15;
     public const int MinOverlayTimeoutSeconds = 3;
     public const int MaxOverlayTimeoutSeconds = 60;
@@ -19,7 +24,8 @@ public sealed record AppConfig(string Hotkey, string Platform, int OverlayTimeou
     public static AppConfig Default { get; } = new(
         DefaultHotkey,
         DefaultPlatform,
-        DefaultOverlayTimeoutSeconds);
+        DefaultOverlayTimeoutSeconds,
+        DefaultCrossplay);
 
     public AppConfig Normalize()
     {
@@ -30,7 +36,7 @@ public sealed record AppConfig(string Hotkey, string Platform, int OverlayTimeou
             MinOverlayTimeoutSeconds,
             MaxOverlayTimeoutSeconds);
 
-        return new AppConfig(hotkey, platform, timeout);
+        return new AppConfig(hotkey, platform, timeout, Crossplay);
     }
 
     public static string NormalizePlatform(string? platform)

@@ -72,6 +72,25 @@ public sealed class InMemoryPriceCacheTests
         Assert.Null(actualXbox);
     }
 
+    [Fact]
+    public void TryGet_IsolatesEntriesByCrossplay()
+    {
+        var crossplayQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 30, 34, 6);
+        var pcOnlyQuote = new MarketPriceQuote("wisp_prime_chassis_blueprint", PriceQuoteStatus.Available, 38, 41, 4);
+        _cache.Set("wisp_prime_chassis_blueprint", "pc", crossplay: true, crossplayQuote);
+        _cache.Set("wisp_prime_chassis_blueprint", "pc", crossplay: false, pcOnlyQuote);
+
+        var crossplayHit = _cache.TryGet("wisp_prime_chassis_blueprint", "pc", crossplay: true, out var actualCrossplay);
+        var pcOnlyHit = _cache.TryGet("wisp_prime_chassis_blueprint", "pc", crossplay: false, out var actualPcOnly);
+
+        Assert.True(crossplayHit);
+        Assert.Equal(30, actualCrossplay?.LowestPlatinum);
+        Assert.Equal(34, actualCrossplay?.LowerQuartilePlatinum);
+        Assert.True(pcOnlyHit);
+        Assert.Equal(38, actualPcOnly?.LowestPlatinum);
+        Assert.Equal(41, actualPcOnly?.LowerQuartilePlatinum);
+    }
+
     [Theory]
     [InlineData(PriceQuoteStatus.NoInGameSellers, null, null)]
     [InlineData(PriceQuoteStatus.NotFound, null, null)]
