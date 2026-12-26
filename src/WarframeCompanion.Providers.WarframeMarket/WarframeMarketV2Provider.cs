@@ -72,7 +72,7 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
     {
         if (string.IsNullOrWhiteSpace(itemKey))
         {
-            return new MarketPriceQuote(itemKey ?? string.Empty, PriceQuoteStatus.NotFound, null, 0);
+            return new MarketPriceQuote(itemKey ?? string.Empty, PriceQuoteStatus.NotFound, null, null, 0);
         }
 
         var trimmedKey = itemKey.Trim();
@@ -81,7 +81,7 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
             : platform.Trim().ToLowerInvariant();
         var escapedKey = Uri.EscapeDataString(trimmedKey);
 
-        using var request = CreateRequest($"orders/item/{escapedKey}/top", normalizedPlatform);
+        using var request = CreateRequest($"orders/item/{escapedKey}", normalizedPlatform);
         using var timeoutCts = CreateTimeoutCancellation(cancellationToken);
 
         try
@@ -98,7 +98,7 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
 
             await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
             var envelope = await JsonSerializer
-                .DeserializeAsync<WfmV2Envelope<WfmV2TopOrdersDataDto>>(stream, JsonOptions, timeoutCts.Token)
+                .DeserializeAsync<WfmV2Envelope<List<WfmV2OrderDto>>>(stream, JsonOptions, timeoutCts.Token)
                 .ConfigureAwait(false);
 
             if (envelope?.Data is null)
@@ -107,16 +107,22 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
                     trimmedKey,
                     PriceQuoteStatus.Error,
                     null,
+                    null,
                     0,
                     "Market API response body was empty or invalid.");
             }
 
             var orders = MapOrders(envelope.Data);
-            var (medianPlatinum, sampleCount) = PriceCalculator.CalculateMedianPlatinum(orders);
+            var (lowestPlatinum, lowerQuartilePlatinum, sampleCount) = PriceCalculator.CalculateInGameSellPrices(orders);
 
-            return medianPlatinum is null
-                ? new MarketPriceQuote(trimmedKey, PriceQuoteStatus.NoInGameSellers, null, 0)
-                : new MarketPriceQuote(trimmedKey, PriceQuoteStatus.Available, medianPlatinum, sampleCount);
+            return lowestPlatinum is null || lowerQuartilePlatinum is null
+                ? new MarketPriceQuote(trimmedKey, PriceQuoteStatus.NoInGameSellers, null, null, 0)
+                : new MarketPriceQuote(
+                    trimmedKey,
+                    PriceQuoteStatus.Available,
+                    lowestPlatinum,
+                    lowerQuartilePlatinum,
+                    sampleCount);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -128,12 +134,13 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
                 trimmedKey,
                 PriceQuoteStatus.Error,
                 null,
+                null,
                 0,
                 "Market API request timed out.");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException)
         {
-            return new MarketPriceQuote(trimmedKey, PriceQuoteStatus.Error, null, 0, ex.Message);
+            return new MarketPriceQuote(trimmedKey, PriceQuoteStatus.Error, null, null, 0, ex.Message);
         }
     }
 
@@ -215,10 +222,11 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
     private static MarketPriceQuote MapHttpErrorQuote(string itemKey, HttpStatusCode statusCode) =>
         statusCode switch
         {
-            HttpStatusCode.NotFound => new MarketPriceQuote(itemKey, PriceQuoteStatus.NotFound, null, 0),
+            HttpStatusCode.NotFound => new MarketPriceQuote(itemKey, PriceQuoteStatus.NotFound, null, null, 0),
             HttpStatusCode.TooManyRequests => new MarketPriceQuote(
                 itemKey,
                 PriceQuoteStatus.Error,
+                null,
                 null,
                 0,
                 "Rate limited by Warframe.market API (HTTP 429)."),
@@ -226,33 +234,24 @@ public sealed class WarframeMarketV2Provider : IMarketPriceProvider, IDisposable
                 itemKey,
                 PriceQuoteStatus.Error,
                 null,
+                null,
                 0,
                 $"Market API request failed with HTTP {(int)statusCode}.")
         };
 
-    private static List<MarketOrder> MapOrders(WfmV2TopOrdersDataDto? data)
+    private static List<MarketOrder> MapOrders(IReadOnlyList<WfmV2OrderDto> source)
     {
-        var orders = new List<MarketOrder>();
-        AddMappedOrders(orders, data?.Sell);
-        AddMappedOrders(orders, data?.Buy);
-        return orders;
-    }
-
-    private static void AddMappedOrders(List<MarketOrder> destination, IReadOnlyList<WfmV2OrderDto>? source)
-    {
-        if (source is null)
-        {
-            return;
-        }
-
+        var orders = new List<MarketOrder>(source.Count);
         foreach (var dto in source)
         {
-            destination.Add(new MarketOrder(
+            orders.Add(new MarketOrder(
                 dto.Platinum,
                 MapOrderType(dto.Type),
                 MapSellerStatus(dto.User?.Status),
                 dto.Visible));
         }
+
+        return orders;
     }
 
     private static OrderType MapOrderType(string? orderType) =>

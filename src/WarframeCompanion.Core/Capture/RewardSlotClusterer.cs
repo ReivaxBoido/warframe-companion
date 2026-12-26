@@ -86,7 +86,7 @@ public static class RewardSlotClusterer
 
     private static DetectedRewardSlot BuildSlot(int slotIndex, IReadOnlyList<OcrWordBox> cluster)
     {
-        var titleWords = ExtractTopContiguousBlockWords(cluster);
+        var titleWords = ExtractPrimaryContiguousBlockWords(cluster);
         var orderedText = string.Join(' ', titleWords.Select(word => word.Text.Trim()));
         var minLeft = titleWords.Min(word => word.Left);
         var minTop = titleWords.Min(word => word.Top);
@@ -102,7 +102,7 @@ public static class RewardSlotClusterer
         return new DetectedRewardSlot(slotIndex, orderedText, rect);
     }
 
-    private static List<OcrWordBox> ExtractTopContiguousBlockWords(IReadOnlyList<OcrWordBox> cluster)
+    private static List<OcrWordBox> ExtractPrimaryContiguousBlockWords(IReadOnlyList<OcrWordBox> cluster)
     {
         var averageHeight = cluster.Average(word => word.Height);
         var lineTolerance = averageHeight * LineCenterToleranceFactor;
@@ -140,25 +140,50 @@ public static class RewardSlotClusterer
 
         lines.Sort((left, right) => left.CenterY.CompareTo(right.CenterY));
 
-        var resultWords = new List<OcrWordBox>();
-        var maxVerticalGap = averageHeight * VerticalBlockGapFactor;
-        var previousBottom = lines[0].MaxBottom;
-        resultWords.AddRange(lines[0].Words.OrderBy(word => word.Left));
-
-        for (var index = 1; index < lines.Count; index++)
+        var blocks = SplitIntoContiguousBlocks(lines, averageHeight * VerticalBlockGapFactor);
+        foreach (var block in blocks)
         {
-            var line = lines[index];
-            if (line.MinTop - previousBottom > maxVerticalGap)
+            if (CountLetters(block) >= 4)
             {
-                break;
+                return block;
             }
-
-            resultWords.AddRange(line.Words.OrderBy(word => word.Left));
-            previousBottom = Math.Max(previousBottom, line.MaxBottom);
         }
 
-        return resultWords;
+        return blocks[0];
     }
+
+    private static List<List<OcrWordBox>> SplitIntoContiguousBlocks(
+        IReadOnlyList<VisualLine> sortedLines,
+        double maxVerticalGap)
+    {
+        var blocks = new List<List<OcrWordBox>>();
+        var currentBlock = new List<OcrWordBox>();
+        currentBlock.AddRange(sortedLines[0].Words.OrderBy(word => word.Left));
+        var previousBottom = sortedLines[0].MaxBottom;
+
+        for (var index = 1; index < sortedLines.Count; index++)
+        {
+            var line = sortedLines[index];
+            if (line.MinTop - previousBottom > maxVerticalGap)
+            {
+                blocks.Add(currentBlock);
+                currentBlock = [];
+                previousBottom = line.MaxBottom;
+            }
+            else
+            {
+                previousBottom = Math.Max(previousBottom, line.MaxBottom);
+            }
+
+            currentBlock.AddRange(line.Words.OrderBy(word => word.Left));
+        }
+
+        blocks.Add(currentBlock);
+        return blocks;
+    }
+
+    private static int CountLetters(IReadOnlyList<OcrWordBox> block) =>
+        block.Sum(word => word.Text.Trim().Count(char.IsLetter));
 
     private sealed record VisualLine(
         double CenterY,

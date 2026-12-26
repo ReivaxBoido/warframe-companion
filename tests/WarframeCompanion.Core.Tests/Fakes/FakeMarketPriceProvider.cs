@@ -14,7 +14,7 @@ internal sealed class FakeMarketPriceProvider : IMarketPriceProvider
         _ => Task.FromResult(new MarketCatalogResult(true, []));
 
     public Func<string, string, CancellationToken, Task<MarketPriceQuote>> PriceResponder { get; set; } =
-        (itemKey, _, _) => Task.FromResult(new MarketPriceQuote(itemKey, PriceQuoteStatus.Available, 20, 5));
+        (itemKey, _, _) => Task.FromResult(new MarketPriceQuote(itemKey, PriceQuoteStatus.Available, 15, 20, 5));
 
     public ConcurrentDictionary<string, int> PriceCallsByKey { get; } = new(StringComparer.OrdinalIgnoreCase);
 

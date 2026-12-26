@@ -40,7 +40,9 @@ public sealed class InMemoryPriceCache
 
     public void Set(string itemKey, string platform, MarketPriceQuote quote)
     {
-        if (quote.Status != PriceQuoteStatus.Available || quote.MedianPlatinum is null)
+        if (quote.Status != PriceQuoteStatus.Available ||
+            quote.LowestPlatinum is null ||
+            quote.LowerQuartilePlatinum is null)
         {
             return;
         }

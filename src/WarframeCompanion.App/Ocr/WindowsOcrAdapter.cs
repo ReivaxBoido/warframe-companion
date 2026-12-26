@@ -20,11 +20,18 @@ internal sealed class WindowsOcrAdapter
 
     public bool IsAvailable => _engine is not null;
 
+    public async Task<IReadOnlyList<OcrWordBox>> RecognizeWordsAsync(
+        Bitmap bitmap,
+        CancellationToken cancellationToken)
+    {
+        return await RecognizeWordsCoreAsync(bitmap, coordinateScale: 1.0, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<DetectedRewardSlot>> RecognizeRewardSlotsAsync(
         Bitmap bandBitmap,
         CancellationToken cancellationToken)
     {
-        var words = await RecognizeWordsAsync(bandBitmap, coordinateScale: 1.0, cancellationToken);
+        var words = await RecognizeWordsCoreAsync(bandBitmap, coordinateScale: 1.0, cancellationToken);
         return RewardSlotClusterer.ClusterWords(words, bandBitmap.Width);
     }
 
@@ -32,20 +39,47 @@ internal sealed class WindowsOcrAdapter
         Bitmap bandBitmap,
         CancellationToken cancellationToken)
     {
-        using var enhancedBitmap = CreateWarmGoldHighContrastBitmap(bandBitmap);
-        var words = await RecognizeWordsAsync(enhancedBitmap, HighContrastScaleFactor, cancellationToken);
+        using var enhancedBitmap = CreateContrastBitmap(bandBitmap, CreateWarmGoldContrastMatrix());
+        var words = await RecognizeWordsCoreAsync(enhancedBitmap, HighContrastScaleFactor, cancellationToken);
         return RewardSlotClusterer.ClusterWords(words, bandBitmap.Width);
+    }
+
+    public async Task<IReadOnlyList<string>> RecognizeSlotTextHighContrastCandidatesAsync(
+        Bitmap cropBitmap,
+        CancellationToken cancellationToken)
+    {
+        var candidates = new List<string>(3);
+        ColorMatrix[] matrices =
+        [
+            CreateWarmGoldContrastMatrix(),
+            CreateChromaGoldContrastMatrix(),
+            CreateGoldBoostContrastMatrix()
+        ];
+
+        foreach (var matrix in matrices)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var enhancedBitmap = CreateContrastBitmap(cropBitmap, matrix);
+            var words = await RecognizeWordsCoreAsync(enhancedBitmap, HighContrastScaleFactor, cancellationToken);
+            var joined = string.Join(' ', words.Select(word => word.Text.Trim()).Where(text => text.Length > 0));
+            if (joined.Length > 0)
+            {
+                candidates.Add(joined);
+            }
+        }
+
+        return candidates;
     }
 
     public async Task<IReadOnlyList<IReadOnlyList<DetectedRewardSlot>>> RecognizeCandidateRowsAsync(
         Bitmap fullBitmap,
         CancellationToken cancellationToken)
     {
-        var words = await RecognizeWordsAsync(fullBitmap, coordinateScale: 1.0, cancellationToken);
+        var words = await RecognizeWordsCoreAsync(fullBitmap, coordinateScale: 1.0, cancellationToken);
         return RewardRowLocator.LocateCandidateRows(words, fullBitmap.Width);
     }
 
-    private async Task<List<OcrWordBox>> RecognizeWordsAsync(
+    private async Task<List<OcrWordBox>> RecognizeWordsCoreAsync(
         Bitmap bitmap,
         double coordinateScale,
         CancellationToken cancellationToken)
@@ -73,7 +107,7 @@ internal sealed class WindowsOcrAdapter
         return ExtractWordBoxes(ocrResult, coordinateScale);
     }
 
-    private static Bitmap CreateWarmGoldHighContrastBitmap(Bitmap source)
+    private static Bitmap CreateContrastBitmap(Bitmap source, ColorMatrix matrix)
     {
         var targetWidth = source.Width * HighContrastScaleFactor;
         var targetHeight = source.Height * HighContrastScaleFactor;
@@ -85,7 +119,7 @@ internal sealed class WindowsOcrAdapter
             graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
             using var attributes = new ImageAttributes();
-            attributes.SetColorMatrix(CreateWarmGoldContrastMatrix());
+            attributes.SetColorMatrix(matrix);
 
             graphics.DrawImage(
                 source,
@@ -113,6 +147,24 @@ internal sealed class WindowsOcrAdapter
             [0.5f, 0.5f, 0.5f, 0f, 0f],
             [0f, 0f, 0f, 1f, 0f],
             [0.9f, 0.9f, 0.9f, 0f, 1f]
+        ]);
+
+    private static ColorMatrix CreateChromaGoldContrastMatrix() =>
+        new([
+            [-2.2f, -2.2f, -2.2f, 0f, 0f],
+            [-0.4f, -0.4f, -0.4f, 0f, 0f],
+            [2.6f, 2.6f, 2.6f, 0f, 0f],
+            [0f, 0f, 0f, 1f, 0f],
+            [0.95f, 0.95f, 0.95f, 0f, 1f]
+        ]);
+
+    private static ColorMatrix CreateGoldBoostContrastMatrix() =>
+        new([
+            [1.8f, 1.8f, 1.8f, 0f, 0f],
+            [1.4f, 1.4f, 1.4f, 0f, 0f],
+            [-2.2f, -2.2f, -2.2f, 0f, 0f],
+            [0f, 0f, 0f, 1f, 0f],
+            [-0.35f, -0.35f, -0.35f, 0f, 1f]
         ]);
 
     private static OcrEngine? CreateEnglishEngine()

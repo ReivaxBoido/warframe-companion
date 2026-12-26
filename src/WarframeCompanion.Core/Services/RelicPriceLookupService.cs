@@ -26,9 +26,16 @@ public sealed class RelicPriceLookupService : IDisposable
         _minimumMatchConfidence = minimumMatchConfidence;
     }
 
-    public async Task<IReadOnlyList<RelicSlotResult>> LookupSlotsAsync(
+    public Task<IReadOnlyList<RelicSlotResult>> LookupSlotsAsync(
         IReadOnlyList<string?> slotTexts,
         string platform = AppConfig.DefaultPlatform,
+        CancellationToken cancellationToken = default) =>
+        LookupSlotsAsync(slotTexts, platform, onSlotResolved: null, cancellationToken);
+
+    public async Task<IReadOnlyList<RelicSlotResult>> LookupSlotsAsync(
+        IReadOnlyList<string?> slotTexts,
+        string platform,
+        Action<RelicSlotResult>? onSlotResolved,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -41,17 +48,129 @@ public sealed class RelicPriceLookupService : IDisposable
         var (matcher, catalogError) = await EnsureMatcherAsync(cancellationToken).ConfigureAwait(false);
         if (matcher is null)
         {
-            return BuildCatalogErrorResults(slotTexts, catalogError ?? "Failed to load item catalog.");
+            var errors = BuildCatalogErrorResults(slotTexts, catalogError ?? "Failed to load item catalog.");
+            EmitAll(errors, onSlotResolved);
+            return errors;
         }
 
-        var matches = slotTexts
-            .Select(text => matcher.Match(text))
+        var results = new RelicSlotResult[slotTexts.Count];
+        var pendingByKey = new Dictionary<string, (MarketItem Item, List<int> SlotIndices)>(StringComparer.OrdinalIgnoreCase);
+
+        for (var index = 0; index < slotTexts.Count; index++)
+        {
+            var rawText = slotTexts[index] ?? string.Empty;
+            var match = matcher.Match(rawText);
+
+            if (match.Status == MatchStatus.Untradeable)
+            {
+                results[index] = new RelicSlotResult(index, rawText, SlotDisplayStatus.Untradeable, "Forma");
+                onSlotResolved?.Invoke(results[index]);
+                continue;
+            }
+
+            if (match.Status != MatchStatus.Matched || match.MatchedItem is null)
+            {
+                results[index] = new RelicSlotResult(index, rawText, SlotDisplayStatus.Unmatched, "?");
+                onSlotResolved?.Invoke(results[index]);
+                continue;
+            }
+
+            var item = match.MatchedItem;
+            if (_priceCache.TryGet(item.ItemKey, normalizedPlatform, out var cached) && cached is not null)
+            {
+                results[index] = MapMatchedSlot(index, rawText, item, cached);
+                onSlotResolved?.Invoke(results[index]);
+                continue;
+            }
+
+            if (!pendingByKey.TryGetValue(item.ItemKey, out var group))
+            {
+                group = (item, []);
+                pendingByKey[item.ItemKey] = group;
+            }
+
+            group.SlotIndices.Add(index);
+        }
+
+        if (pendingByKey.Count > 0)
+        {
+            var fetchTasks = pendingByKey.Values
+                .Select(group => FetchAndEmitGroupAsync(
+                    group.Item,
+                    group.SlotIndices,
+                    slotTexts,
+                    normalizedPlatform,
+                    results,
+                    onSlotResolved,
+                    cancellationToken))
+                .ToArray();
+
+            await Task.WhenAll(fetchTasks).ConfigureAwait(false);
+        }
+
+        return results;
+    }
+
+    public async Task<ItemMatchResult> MatchTextAsync(
+        string? rawOcrText,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (matcher, _) = await EnsureMatcherAsync(cancellationToken).ConfigureAwait(false);
+        if (matcher is null)
+        {
+            return new ItemMatchResult(MatchStatus.Unmatched, null, 0.0, string.Empty);
+        }
+
+        return matcher.Match(rawOcrText);
+    }
+
+    public async Task<ScreenSlotPlan?> PlanScreenLookupAsync(
+        IReadOnlyList<OcrWordBox> fullViewportWords,
+        int viewportWidth,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var candidateRows = RewardRowLocator.LocateCandidateRows(
+            fullViewportWords,
+            viewportWidth,
+            InventoryGridDetector.MaxSlotsPerRow);
+
+        if (candidateRows.Count == 0)
+        {
+            return null;
+        }
+
+        var (matcher, _) = await EnsureMatcherAsync(cancellationToken).ConfigureAwait(false);
+        if (matcher is null)
+        {
+            return null;
+        }
+
+        var matchingRows = candidateRows
+            .Select(row => EvaluateRow(row, matcher))
+            .Where(evaluation => evaluation.RecognizedCount > 0)
             .ToArray();
 
-        var quotes = await FetchQuotesAsync(matches, normalizedPlatform, cancellationToken)
-            .ConfigureAwait(false);
+        if (matchingRows.Length == 0)
+        {
+            return null;
+        }
 
-        return MapSlotResults(slotTexts, matches, quotes);
+        var isInventoryGrid =
+            matchingRows.Length >= 2 ||
+            matchingRows.Any(evaluation => evaluation.RecognizedCount > RewardSlotClusterer.DefaultMaxSlots) ||
+            InventoryGridDetector.HasInventoryHeader(fullViewportWords);
+
+        if (isInventoryGrid)
+        {
+            var flattened = FlattenRows(matchingRows);
+            return new ScreenSlotPlan(ScreenLayoutMode.InventoryGrid, flattened);
+        }
+
+        var winningEvaluation = SelectBestEvaluation(matchingRows);
+        var relicSlots = CapToRelicRowSlots(winningEvaluation, RewardSlotClusterer.DefaultMaxSlots);
+        return new ScreenSlotPlan(ScreenLayoutMode.RelicReward, relicSlots);
     }
 
     public async Task<CandidateRowLookupResult?> LookupBestRowAsync(
@@ -76,57 +195,101 @@ public sealed class RelicPriceLookupService : IDisposable
                 BuildCatalogErrorResults(errorTexts, catalogError ?? "Failed to load item catalog."));
         }
 
-        var winningRow = SelectBestMatchingRow(nonEmptyRows, matcher);
-        if (winningRow is null)
+        var matchingRows = nonEmptyRows
+            .Select(row => EvaluateRow(row, matcher))
+            .Where(evaluation => evaluation.RecognizedCount > 0)
+            .ToArray();
+
+        if (matchingRows.Length == 0)
         {
             return null;
         }
 
+        var winningRow = SelectBestEvaluation(matchingRows).Row;
         var texts = winningRow.Select(slot => (string?)slot.RawOcrText).ToArray();
         var results = await LookupSlotsAsync(texts, platform, cancellationToken).ConfigureAwait(false);
         return new CandidateRowLookupResult(winningRow, results);
     }
 
-    private static IReadOnlyList<DetectedRewardSlot>? SelectBestMatchingRow(
-        IReadOnlyList<IReadOnlyList<DetectedRewardSlot>> rows,
-        ItemCatalogMatcher matcher)
+    private static RowEvaluation EvaluateRow(IReadOnlyList<DetectedRewardSlot> row, ItemCatalogMatcher matcher)
     {
-        IReadOnlyList<DetectedRewardSlot>? bestRow = null;
-        var bestRecognizedCount = 0;
-        var bestAverageConfidence = -1.0;
+        var recognizedCount = 0;
+        var confidenceSum = 0.0;
+        var isRecognizedFlags = new bool[row.Count];
 
-        foreach (var row in rows)
+        for (var index = 0; index < row.Count; index++)
         {
-            var recognizedCount = 0;
-            var confidenceSum = 0.0;
-
-            foreach (var slot in row)
+            var match = matcher.Match(row[index].RawOcrText);
+            if (match.Status is MatchStatus.Matched or MatchStatus.Untradeable)
             {
-                var match = matcher.Match(slot.RawOcrText);
-                if (match.Status is MatchStatus.Matched or MatchStatus.Untradeable)
-                {
-                    recognizedCount++;
-                    confidenceSum += match.Confidence;
-                }
-            }
-
-            if (recognizedCount == 0)
-            {
-                continue;
-            }
-
-            var averageConfidence = confidenceSum / recognizedCount;
-            if (recognizedCount > bestRecognizedCount ||
-                (recognizedCount == bestRecognizedCount && averageConfidence > bestAverageConfidence))
-            {
-                bestRow = row;
-                bestRecognizedCount = recognizedCount;
-                bestAverageConfidence = averageConfidence;
+                recognizedCount++;
+                confidenceSum += match.Confidence;
+                isRecognizedFlags[index] = true;
             }
         }
 
-        return bestRow;
+        var averageConfidence = recognizedCount == 0 ? -1.0 : confidenceSum / recognizedCount;
+        return new RowEvaluation(row, recognizedCount, averageConfidence, isRecognizedFlags);
     }
+
+    private static RowEvaluation SelectBestEvaluation(IReadOnlyList<RowEvaluation> evaluations)
+    {
+        var best = evaluations[0];
+        for (var index = 1; index < evaluations.Count; index++)
+        {
+            var candidate = evaluations[index];
+            if (candidate.RecognizedCount > best.RecognizedCount ||
+                (candidate.RecognizedCount == best.RecognizedCount &&
+                 candidate.AverageConfidence > best.AverageConfidence))
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
+    private static IReadOnlyList<DetectedRewardSlot> FlattenRows(IReadOnlyList<RowEvaluation> rows)
+    {
+        var flattened = new List<DetectedRewardSlot>();
+        foreach (var evaluation in rows)
+        {
+            foreach (var slot in evaluation.Row)
+            {
+                flattened.Add(new DetectedRewardSlot(flattened.Count, slot.RawOcrText, slot.RelativeBounds));
+            }
+        }
+
+        return flattened;
+    }
+
+    private static IReadOnlyList<DetectedRewardSlot> CapToRelicRowSlots(RowEvaluation evaluation, int maxSlots)
+    {
+        IEnumerable<int> selectedIndices = Enumerable.Range(0, evaluation.Row.Count);
+        if (evaluation.Row.Count > maxSlots)
+        {
+            selectedIndices = selectedIndices
+                .OrderByDescending(index => evaluation.IsRecognized[index])
+                .ThenByDescending(index => evaluation.Row[index].RawOcrText.Trim().Length)
+                .ThenBy(index => evaluation.Row[index].RelativeBounds.X)
+                .Take(maxSlots)
+                .OrderBy(index => evaluation.Row[index].RelativeBounds.X);
+        }
+
+        return selectedIndices
+            .Select((originalIndex, slotIndex) =>
+            {
+                var slot = evaluation.Row[originalIndex];
+                return new DetectedRewardSlot(slotIndex, slot.RawOcrText, slot.RelativeBounds);
+            })
+            .ToArray();
+    }
+
+    private sealed record RowEvaluation(
+        IReadOnlyList<DetectedRewardSlot> Row,
+        int RecognizedCount,
+        double AverageConfidence,
+        bool[] IsRecognized);
 
     public async Task ClearAllCachesAsync(CancellationToken cancellationToken = default)
     {
@@ -178,57 +341,38 @@ public sealed class RelicPriceLookupService : IDisposable
         }
     }
 
-    private async Task<Dictionary<string, MarketPriceQuote>> FetchQuotesAsync(
-        IReadOnlyList<ItemMatchResult> matches,
+    private async Task FetchAndEmitGroupAsync(
+        MarketItem item,
+        IReadOnlyList<int> slotIndices,
+        IReadOnlyList<string?> slotTexts,
         string platform,
+        RelicSlotResult[] results,
+        Action<RelicSlotResult>? onSlotResolved,
         CancellationToken cancellationToken)
     {
-        var quotes = new Dictionary<string, MarketPriceQuote>(StringComparer.OrdinalIgnoreCase);
-        var keysToFetch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var quote = await _priceProvider.GetItemPriceAsync(item.ItemKey, platform, cancellationToken)
+            .ConfigureAwait(false);
+        _priceCache.Set(quote.ItemKey, platform, quote);
 
-        foreach (var match in matches)
+        foreach (var slotIndex in slotIndices)
         {
-            if (match.Status != MatchStatus.Matched || match.MatchedItem is null)
-            {
-                continue;
-            }
-
-            var itemKey = match.MatchedItem.ItemKey;
-            if (_priceCache.TryGet(itemKey, platform, out var cached) && cached is not null)
-            {
-                quotes[itemKey] = cached;
-            }
-            else
-            {
-                keysToFetch.Add(itemKey);
-            }
+            var slotResult = MapMatchedSlot(slotIndex, slotTexts[slotIndex] ?? string.Empty, item, quote);
+            results[slotIndex] = slotResult;
+            onSlotResolved?.Invoke(slotResult);
         }
-
-        if (keysToFetch.Count == 0)
-        {
-            return quotes;
-        }
-
-        var fetchTasks = keysToFetch
-            .Select(itemKey => FetchSingleQuoteAsync(itemKey, platform, cancellationToken))
-            .ToArray();
-
-        var fetchedQuotes = await Task.WhenAll(fetchTasks).ConfigureAwait(false);
-        foreach (var quote in fetchedQuotes)
-        {
-            _priceCache.Set(quote.ItemKey, platform, quote);
-            quotes[quote.ItemKey] = quote;
-        }
-
-        return quotes;
     }
 
-    private async Task<MarketPriceQuote> FetchSingleQuoteAsync(
-        string itemKey,
-        string platform,
-        CancellationToken cancellationToken)
+    private static void EmitAll(IReadOnlyList<RelicSlotResult> results, Action<RelicSlotResult>? onSlotResolved)
     {
-        return await _priceProvider.GetItemPriceAsync(itemKey, platform, cancellationToken).ConfigureAwait(false);
+        if (onSlotResolved is null)
+        {
+            return;
+        }
+
+        foreach (var result in results)
+        {
+            onSlotResolved(result);
+        }
     }
 
     private static IReadOnlyList<RelicSlotResult> BuildCatalogErrorResults(
@@ -249,62 +393,23 @@ public sealed class RelicPriceLookupService : IDisposable
         return results;
     }
 
-    private static IReadOnlyList<RelicSlotResult> MapSlotResults(
-        IReadOnlyList<string?> slotTexts,
-        IReadOnlyList<ItemMatchResult> matches,
-        IReadOnlyDictionary<string, MarketPriceQuote> quotes)
-    {
-        var results = new RelicSlotResult[slotTexts.Count];
-        for (var index = 0; index < slotTexts.Count; index++)
-        {
-            var rawText = slotTexts[index] ?? string.Empty;
-            var match = matches[index];
-            results[index] = match.Status switch
-            {
-                MatchStatus.Untradeable => new RelicSlotResult(
-                    index,
-                    rawText,
-                    SlotDisplayStatus.Untradeable,
-                    "Forma"),
-                MatchStatus.Matched when match.MatchedItem is not null =>
-                    MapMatchedSlot(index, rawText, match.MatchedItem, quotes),
-                _ => new RelicSlotResult(
-                    index,
-                    rawText,
-                    SlotDisplayStatus.Unmatched,
-                    "?")
-            };
-        }
-
-        return results;
-    }
-
     private static RelicSlotResult MapMatchedSlot(
         int index,
         string rawText,
         MarketItem item,
-        IReadOnlyDictionary<string, MarketPriceQuote> quotes)
-    {
-        if (!quotes.TryGetValue(item.ItemKey, out var quote))
+        MarketPriceQuote quote) =>
+        quote.Status switch
         {
-            return new RelicSlotResult(
-                index,
-                rawText,
-                SlotDisplayStatus.Error,
-                "Err",
-                item.DisplayName,
-                ErrorMessage: "Price quote unavailable.");
-        }
-
-        return quote.Status switch
-        {
-            PriceQuoteStatus.Available when quote.MedianPlatinum is not null => new RelicSlotResult(
-                index,
-                rawText,
-                SlotDisplayStatus.Priced,
-                $"{quote.MedianPlatinum.Value}p",
-                item.DisplayName,
-                quote.MedianPlatinum),
+            PriceQuoteStatus.Available
+                when quote.LowestPlatinum is not null && quote.LowerQuartilePlatinum is not null =>
+                new RelicSlotResult(
+                    index,
+                    rawText,
+                    SlotDisplayStatus.Priced,
+                    $"{quote.LowestPlatinum.Value}p | {quote.LowerQuartilePlatinum.Value}p",
+                    item.DisplayName,
+                    quote.LowestPlatinum,
+                    quote.LowerQuartilePlatinum),
             PriceQuoteStatus.NoInGameSellers or PriceQuoteStatus.NotFound => new RelicSlotResult(
                 index,
                 rawText,
@@ -319,7 +424,6 @@ public sealed class RelicPriceLookupService : IDisposable
                 item.DisplayName,
                 ErrorMessage: quote.ErrorMessage)
         };
-    }
 
     public void Dispose()
     {
